@@ -46,55 +46,101 @@ data class PatternInsight(
   val detail: String,
 )
 
-data class MartingaleStats(
+/**
+ * Tracks 3-Step Paroli Compound Strategy where 3 consecutive wins in a row
+ * count as 1 completed Paroli Cycle Win (1x -> 2x -> 4x compound).
+ */
+data class ParoliCycleStats(
+  val currentStep: Int = 1, // 1, 2, or 3 (Step in current 3-win Paroli cycle)
+  val currentWinChain: Int = 0, // 0, 1, or 2 wins accumulated toward current 3-win target
+  val completedThreeWinCycles: Int = 0, // Count of full 3-wins-in-a-row cycles achieved
+  val totalCycleAttempts: Int = 0, // Completed 3-win cycles + broken attempts
+  val bestWinStreak: Int = 0,
   val currentLossStreak: Int = 0,
-  val currentLevel: Int = 1,
   val maxLossStreak: Int = 0,
-  val totalCycles: Int = 0,
-  val cyclesWonWithinThree: Int = 0,
+  val stepLabelsByPeriod: Map<String, String> = emptyMap(),
+  val cycleWinPeriods: Set<String> = emptySet(),
 ) {
-  val withinThreeRatePercent: Int?
-    get() = if (totalCycles > 0) ((cyclesWonWithinThree * 100.0) / totalCycles).toInt() else null
+  val compoundMultiplier: Int
+    get() =
+      when (currentStep) {
+        1 -> 1
+        2 -> 2
+        else -> 4
+      }
+
+  val cycleWinRatePercent: Int?
+    get() =
+      if (totalCycleAttempts > 0) {
+        ((completedThreeWinCycles * 100.0) / totalCycleAttempts).toInt()
+      } else {
+        null
+      }
 
   companion object {
-    fun fromHistoryNewestFirst(history: List<PredictionHistoryItem>): MartingaleStats {
+    fun fromHistoryNewestFirst(history: List<PredictionHistoryItem>): ParoliCycleStats {
       val settledChrono =
         history
           .filter { it.outcome == PredictionOutcome.WIN || it.outcome == PredictionOutcome.LOSE }
           .asReversed()
 
-      if (settledChrono.isEmpty()) return MartingaleStats()
+      if (settledChrono.isEmpty()) return ParoliCycleStats()
 
-      var maxStreak = 0
-      var runningLoss = 0
-      var totalCycles = 0
-      var wonWithinThree = 0
+      var chainWins = 0
+      var completedCycles = 0
+      var failedCycles = 0
+      var runningWinStreak = 0
+      var bestWinStreak = 0
+      var runningLossStreak = 0
+      var maxLossStreak = 0
+
+      val labels = HashMap<String, String>(settledChrono.size)
+      val cycleWinners = HashSet<String>()
 
       for (item in settledChrono) {
+        val stepEnteringRound = chainWins + 1
         if (item.outcome == PredictionOutcome.WIN) {
-          totalCycles++
-          if (runningLoss <= 2) {
-            wonWithinThree++
+          runningWinStreak++
+          if (runningWinStreak > bestWinStreak) bestWinStreak = runningWinStreak
+          runningLossStreak = 0
+          chainWins++
+
+          if (chainWins == 3) {
+            completedCycles++
+            labels[item.periodNumber] = "3/3 ★ CYCLE WIN"
+            cycleWinners.add(item.periodNumber)
+            chainWins = 0 // Reset for next 3-win Paroli cycle
+          } else {
+            labels[item.periodNumber] = "STEP $stepEnteringRound/3 WIN"
           }
-          runningLoss = 0
         } else {
-          runningLoss++
-          if (runningLoss > maxStreak) {
-            maxStreak = runningLoss
-          }
+          runningLossStreak++
+          if (runningLossStreak > maxLossStreak) maxLossStreak = runningLossStreak
+          runningWinStreak = 0
+          failedCycles++
+          labels[item.periodNumber] = "STEP $stepEnteringRound/3 RESET"
+          chainWins = 0
         }
       }
 
-      // If currently on an open loss streak >= 3, count it as a breached cycle in progress
-      val openBreached = if (runningLoss >= 3) 1 else 0
-      val level = (runningLoss + 1).coerceIn(1, 3)
+      // Label any pending round with the upcoming Paroli step
+      val nextStep = (chainWins + 1).coerceIn(1, 3)
+      for (item in history) {
+        if (item.outcome == PredictionOutcome.PENDING) {
+          labels[item.periodNumber] = "STEP $nextStep/3 LIVE"
+        }
+      }
 
-      return MartingaleStats(
-        currentLossStreak = runningLoss,
-        currentLevel = level,
-        maxLossStreak = maxStreak,
-        totalCycles = totalCycles + openBreached,
-        cyclesWonWithinThree = wonWithinThree,
+      return ParoliCycleStats(
+        currentStep = nextStep,
+        currentWinChain = chainWins,
+        completedThreeWinCycles = completedCycles,
+        totalCycleAttempts = completedCycles + failedCycles,
+        bestWinStreak = bestWinStreak,
+        currentLossStreak = runningLossStreak,
+        maxLossStreak = maxLossStreak,
+        stepLabelsByPeriod = labels,
+        cycleWinPeriods = cycleWinners,
       )
     }
   }
@@ -108,7 +154,8 @@ data class PredictionResult(
   val factors: List<FactorScore>,
   val regimeTag: String,
   val patternInsight: PatternInsight? = null,
-  val martingaleLevel: Int = 1,
+  val paroliStep: Int = 1,
+  val threeWinChainProbabilityPercent: Int = 55,
   val sampleSize: Int,
   val generatedAtMs: Long,
 )
@@ -138,7 +185,7 @@ data class WinGoLiveState(
   val currentPrediction: PredictionResult? = null,
   val recentDraws: List<DrawResult> = emptyList(),
   val predictionHistory: List<PredictionHistoryItem> = emptyList(),
-  val martingaleStats: MartingaleStats = MartingaleStats(),
+  val paroliStats: ParoliCycleStats = ParoliCycleStats(),
   val secondsRemaining: Int = 60,
   val syncPhase: SyncPhase = SyncPhase.CONNECTING,
   val lastUpdatedMs: Long? = null,

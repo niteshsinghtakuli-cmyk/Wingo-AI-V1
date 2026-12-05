@@ -107,8 +107,8 @@ fun WinGoDashboardScreen(
           )
         }
 
-        item(key = "martingale_guard") {
-          MartingaleGuardCard(stats = state.martingaleStats)
+        item(key = "paroli_cycle") {
+          ParoliCycleCard(stats = state.paroliStats)
         }
 
         item(key = "overlay_controls") {
@@ -199,7 +199,11 @@ fun WinGoDashboardScreen(
           }
         } else {
           items(state.predictionHistory, key = { it.periodNumber }) { item ->
-            PredictionHistoryCardRow(item = item)
+            PredictionHistoryCardRow(
+              item = item,
+              paroliStepLabel = state.paroliStats.stepLabelsByPeriod[item.periodNumber],
+              isCompletedParoliCycleWin = item.periodNumber in state.paroliStats.cycleWinPeriods,
+            )
           }
         }
 

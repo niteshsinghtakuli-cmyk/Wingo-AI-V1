@@ -79,6 +79,7 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.WarningGold
 import com.example.ui.theme.WinEmerald
+import java.util.Locale
 
 @Composable
 fun FloatingHudRoot(
@@ -202,10 +203,10 @@ fun CollapsedHudBubble(
 }
 
 /**
- * Semi-transparent floating HUD panel strictly displaying:
- * 1. Upcoming Period No.
+ * Semi-transparent floating HUD panel displaying:
+ * 1. Upcoming Period No. + Paroli Step (Step 1/3 1x, Step 2/3 2x, Step 3/3 4x)
  * 2. Current Round Big/Small Prediction & Accuracy Percentage
- * 3. History of previous predictions (WIN / LOSE)
+ * 3. History of previous predictions (WIN / LOSE + 3-Win Cycle completions)
  */
 @Composable
 fun ExpandedHudPanel(
@@ -240,7 +241,7 @@ fun ExpandedHudPanel(
   Column(
     modifier =
       modifier
-        .width(264.dp)
+        .width(268.dp)
         .clip(shape)
         .background(panelBg)
         .border(1.dp, accentColor.copy(alpha = 0.42f), shape)
@@ -303,7 +304,7 @@ fun ExpandedHudPanel(
             if (state.syncPhase == SyncPhase.SETTLING) {
               "SYNC"
             } else {
-              String.format(java.util.Locale.US, "00:%02d", state.secondsRemaining.coerceIn(0, 59))
+              String.format(Locale.US, "00:%02d", state.secondsRemaining.coerceIn(0, 59))
             },
           style = MaterialTheme.typography.labelSmall.copy(
             fontFamily = MonoFontFamily,
@@ -341,7 +342,7 @@ fun ExpandedHudPanel(
 
     Spacer(modifier = Modifier.height(6.dp))
 
-    // Upcoming Period No.
+    // Upcoming Period No. + Paroli 3-Win Step Indicator
     Row(
       modifier =
         Modifier
@@ -352,12 +353,13 @@ fun ExpandedHudPanel(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-      val lvl = state.martingaleStats.currentLevel
-      val lvlColor =
-        when (lvl) {
-          1 -> WinEmerald
-          2 -> WarningGold
-          else -> LoseCoral
+      val step = state.paroliStats.currentStep
+      val mult = state.paroliStats.compoundMultiplier
+      val stepColor =
+        when (step) {
+          1 -> SmallCyan
+          2 -> BigAmber
+          else -> WinEmerald
         }
       Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
         Text(
@@ -369,17 +371,17 @@ fun ExpandedHudPanel(
           modifier =
             Modifier
               .clip(RoundedCornerShape(4.dp))
-              .background(lvlColor.copy(alpha = 0.16f))
-              .padding(horizontal = 4.dp, vertical = 1.dp),
+              .background(stepColor.copy(alpha = 0.18f))
+              .padding(horizontal = 5.dp, vertical = 1.dp),
         ) {
           Text(
-            text = "L$lvl",
+            text = "P$step/3·${mult}x",
             style = MaterialTheme.typography.labelSmall.copy(
               fontFamily = MonoFontFamily,
               fontWeight = FontWeight.Bold,
               fontSize = 9.sp,
             ),
-            color = lvlColor,
+            color = stepColor,
           )
         }
       }
@@ -469,33 +471,49 @@ fun ExpandedHudPanel(
     HorizontalDivider(color = ObsidianOutline.copy(alpha = 0.55f), thickness = 0.75.dp)
     Spacer(modifier = Modifier.height(7.dp))
 
-    // History section header
+    // History section header with 3-Win Paroli Cycles Won count
     Row(
       modifier = Modifier.fillMaxWidth(),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-      Text(
-        text = stringResource(R.string.hud_history_header),
-        style = MaterialTheme.typography.labelSmall,
-        color = TextMuted,
-      )
-      if (state.totalSettled > 0) {
-        val losses = state.totalSettled - state.totalWins
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
         Text(
-          text = "${state.totalWins}W · ${losses}L",
+          text = stringResource(R.string.hud_history_header),
+          style = MaterialTheme.typography.labelSmall,
+          color = TextMuted,
+        )
+        // 3-dot mini Paroli chain indicator
+        Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+          for (dot in 1..3) {
+            val dotFilled = dot <= state.paroliStats.currentWinChain
+            Box(
+              modifier =
+                Modifier
+                  .size(6.dp)
+                  .clip(CircleShape)
+                  .background(if (dotFilled) WinEmerald else ObsidianOutline),
+            )
+          }
+        }
+      }
+
+      if (state.totalSettled > 0) {
+        Text(
+          text = "3W Cycles: ${state.paroliStats.completedThreeWinCycles} (${state.totalWins}W)",
           style = MaterialTheme.typography.labelSmall.copy(
             fontFamily = MonoFontFamily,
             fontWeight = FontWeight.Bold,
+            fontSize = 10.sp,
           ),
-          color = if ((state.winRatePercent ?: 0) >= 50) WinEmerald else LoseCoral,
+          color = if (state.paroliStats.completedThreeWinCycles > 0) BigAmber else WinEmerald,
         )
       }
     }
 
     Spacer(modifier = Modifier.height(5.dp))
 
-    // Previous predictions (WIN / LOSE) list
+    // Previous predictions (WIN / LOSE / ★ 3-WIN CYCLE) list
     val settledHistory =
       state.predictionHistory.filter { it.outcome != PredictionOutcome.PENDING }.take(15)
 
@@ -521,7 +539,12 @@ fun ExpandedHudPanel(
         verticalArrangement = Arrangement.spacedBy(4.dp),
       ) {
         items(settledHistory, key = { it.periodNumber }) { item ->
-          HudHistoryRow(item = item, rowBg = innerSurface)
+          val isCycleWin = item.periodNumber in state.paroliStats.cycleWinPeriods
+          HudHistoryRow(
+            item = item,
+            isCycleWin = isCycleWin,
+            rowBg = innerSurface,
+          )
         }
       }
     }
@@ -551,19 +574,25 @@ private fun AccuracyMiniBar(percent: Int, accentColor: Color) {
 }
 
 @Composable
-private fun HudHistoryRow(item: PredictionHistoryItem, rowBg: Color) {
+private fun HudHistoryRow(
+  item: PredictionHistoryItem,
+  isCycleWin: Boolean,
+  rowBg: Color,
+) {
   val predColor = if (item.predicted == BigSmall.BIG) BigAmber else SmallCyan
   val outcomeColor =
-    when (item.outcome) {
-      PredictionOutcome.WIN -> WinEmerald
-      PredictionOutcome.LOSE -> LoseCoral
-      PredictionOutcome.PENDING -> TextMuted
+    when {
+      isCycleWin -> BigAmber
+      item.outcome == PredictionOutcome.WIN -> WinEmerald
+      item.outcome == PredictionOutcome.LOSE -> LoseCoral
+      else -> TextMuted
     }
   val outcomeLabel =
-    when (item.outcome) {
-      PredictionOutcome.WIN -> stringResource(R.string.label_win)
-      PredictionOutcome.LOSE -> stringResource(R.string.label_lose)
-      PredictionOutcome.PENDING -> stringResource(R.string.label_pending)
+    when {
+      isCycleWin -> "★ 3/3 WIN"
+      item.outcome == PredictionOutcome.WIN -> stringResource(R.string.label_win)
+      item.outcome == PredictionOutcome.LOSE -> stringResource(R.string.label_lose)
+      else -> stringResource(R.string.label_pending)
     }
 
   Row(
@@ -572,6 +601,11 @@ private fun HudHistoryRow(item: PredictionHistoryItem, rowBg: Color) {
         .fillMaxWidth()
         .clip(RoundedCornerShape(8.dp))
         .background(rowBg)
+        .border(
+          width = if (isCycleWin) 0.75.dp else 0.dp,
+          color = if (isCycleWin) BigAmber.copy(alpha = 0.55f) else Color.Transparent,
+          shape = RoundedCornerShape(8.dp),
+        )
         .padding(horizontal = 8.dp, vertical = 5.dp),
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.SpaceBetween,

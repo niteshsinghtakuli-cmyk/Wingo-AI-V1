@@ -68,7 +68,7 @@ import com.example.data.local.HudPreferences
 import com.example.model.BigSmall
 import com.example.model.DrawResult
 import com.example.model.FactorScore
-import com.example.model.MartingaleStats
+import com.example.model.ParoliCycleStats
 import com.example.model.PredictionHistoryItem
 import com.example.model.PredictionOutcome
 import com.example.model.SyncPhase
@@ -474,15 +474,15 @@ private fun FactorBreakdownRow(factor: FactorScore) {
 }
 
 @Composable
-fun MartingaleGuardCard(
-  stats: MartingaleStats,
+fun ParoliCycleCard(
+  stats: ParoliCycleStats,
   modifier: Modifier = Modifier,
 ) {
-  val levelColor =
-    when (stats.currentLevel) {
-      1 -> WinEmerald
-      2 -> WarningGold
-      else -> LoseCoral
+  val stepColor =
+    when (stats.currentStep) {
+      1 -> SmallCyan
+      2 -> BigAmber
+      else -> WinEmerald
     }
   val cardShape = RoundedCornerShape(18.dp)
 
@@ -492,36 +492,111 @@ fun MartingaleGuardCard(
         .fillMaxWidth()
         .clip(cardShape)
         .background(ObsidianSurface)
-        .border(1.dp, levelColor.copy(alpha = 0.35f), cardShape)
+        .border(1.dp, stepColor.copy(alpha = 0.40f), cardShape)
         .padding(horizontal = 14.dp, vertical = 12.dp)
-        .testTag("martingale_guard_card"),
+        .testTag("paroli_cycle_card"),
   ) {
     Row(
       modifier = Modifier.fillMaxWidth(),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-      Text(
-        text = stringResource(R.string.section_martingale_guard),
-        style = MaterialTheme.typography.titleSmall,
-        color = TextPrimary,
-      )
+      Column(modifier = Modifier.weight(1f)) {
+        Text(
+          text = stringResource(R.string.section_paroli_tracker),
+          style = MaterialTheme.typography.titleSmall,
+          color = TextPrimary,
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+          text = stringResource(R.string.paroli_subtitle),
+          style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+          color = TextMuted,
+        )
+      }
+      Spacer(modifier = Modifier.width(8.dp))
       Box(
         modifier =
           Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(levelColor.copy(alpha = 0.16f))
-            .border(0.75.dp, levelColor.copy(alpha = 0.55f), RoundedCornerShape(6.dp))
-            .padding(horizontal = 8.dp, vertical = 3.dp),
+            .clip(RoundedCornerShape(7.dp))
+            .background(stepColor.copy(alpha = 0.16f))
+            .border(0.75.dp, stepColor.copy(alpha = 0.55f), RoundedCornerShape(7.dp))
+            .padding(horizontal = 9.dp, vertical = 4.dp),
       ) {
         Text(
-          text = "L${stats.currentLevel} / 3",
+          text = "STEP ${stats.currentStep}/3 · ${stats.compoundMultiplier}x",
           style = MaterialTheme.typography.labelSmall.copy(
             fontFamily = MonoFontFamily,
             fontWeight = FontWeight.Bold,
           ),
-          color = levelColor,
+          color = stepColor,
         )
+      }
+    }
+
+    Spacer(modifier = Modifier.height(10.dp))
+
+    // 3-Step Visual Chain Progress Bar (Win 1 -> Win 2 -> Win 3 = 1 Cycle Win)
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      for (stepIdx in 1..3) {
+        val isWon = stepIdx <= stats.currentWinChain
+        val isCurrentTarget = stepIdx == stats.currentStep
+        val pillColor =
+          when {
+            isWon -> WinEmerald
+            isCurrentTarget -> stepColor
+            else -> ObsidianOutline
+          }
+        val multLabel =
+          when (stepIdx) {
+            1 -> "1x Entry"
+            2 -> "2x Compound"
+            else -> "4x Cycle Win"
+          }
+        Row(
+          modifier =
+            Modifier
+              .weight(1f)
+              .clip(RoundedCornerShape(8.dp))
+              .background(
+                if (isWon) WinEmerald.copy(alpha = 0.15f)
+                else if (isCurrentTarget) stepColor.copy(alpha = 0.12f)
+                else ObsidianSurfaceElevated
+              )
+              .border(
+                width = 1.dp,
+                color =
+                  if (isWon) WinEmerald.copy(alpha = 0.55f)
+                  else if (isCurrentTarget) stepColor.copy(alpha = 0.55f)
+                  else ObsidianOutline.copy(alpha = 0.5f),
+                shape = RoundedCornerShape(8.dp),
+              )
+              .padding(horizontal = 8.dp, vertical = 6.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.Center,
+        ) {
+          Box(
+            modifier =
+              Modifier
+                .size(7.dp)
+                .clip(CircleShape)
+                .background(pillColor),
+          )
+          Spacer(modifier = Modifier.width(5.dp))
+          Text(
+            text = multLabel,
+            style = MaterialTheme.typography.labelSmall.copy(
+              fontSize = 10.sp,
+              fontWeight = if (isWon || isCurrentTarget) FontWeight.Bold else FontWeight.Medium,
+            ),
+            color = if (isWon) WinEmerald else if (isCurrentTarget) TextPrimary else TextMuted,
+            maxLines = 1,
+          )
+        }
       }
     }
 
@@ -531,22 +606,22 @@ fun MartingaleGuardCard(
       modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-      MartingaleMetricTile(
-        label = stringResource(R.string.martingale_streak_label),
-        value = "${stats.currentLossStreak}L",
-        valueColor = if (stats.currentLossStreak >= 2) LoseCoral else if (stats.currentLossStreak == 1) WarningGold else WinEmerald,
+      ParoliMetricTile(
+        label = stringResource(R.string.paroli_cycles_won_label),
+        value = "${stats.completedThreeWinCycles} WON",
+        valueColor = WinEmerald,
         modifier = Modifier.weight(1f),
       )
-      MartingaleMetricTile(
-        label = stringResource(R.string.martingale_max_streak_label),
-        value = "${stats.maxLossStreak}L",
-        valueColor = if (stats.maxLossStreak <= 2) WinEmerald else LoseCoral,
+      ParoliMetricTile(
+        label = stringResource(R.string.paroli_chain_progress_label),
+        value = "${stats.currentWinChain} / 3",
+        valueColor = stepColor,
         modifier = Modifier.weight(1f),
       )
-      MartingaleMetricTile(
-        label = stringResource(R.string.martingale_within_3_label),
-        value = stats.withinThreeRatePercent?.let { "$it%" } ?: "--%",
-        valueColor = SmallCyan,
+      ParoliMetricTile(
+        label = stringResource(R.string.paroli_best_streak_label),
+        value = "${stats.bestWinStreak}W",
+        valueColor = BigAmber,
         modifier = Modifier.weight(1f),
       )
     }
@@ -554,7 +629,7 @@ fun MartingaleGuardCard(
 }
 
 @Composable
-private fun MartingaleMetricTile(
+private fun ParoliMetricTile(
   label: String,
   value: String,
   valueColor: Color,
@@ -875,19 +950,25 @@ fun RecentDrawsStrip(
 }
 
 @Composable
-fun PredictionHistoryCardRow(item: PredictionHistoryItem) {
+fun PredictionHistoryCardRow(
+  item: PredictionHistoryItem,
+  paroliStepLabel: String? = null,
+  isCompletedParoliCycleWin: Boolean = false,
+) {
   val predColor = if (item.predicted == BigSmall.BIG) BigAmber else SmallCyan
   val outcomeColor =
-    when (item.outcome) {
-      PredictionOutcome.WIN -> WinEmerald
-      PredictionOutcome.LOSE -> LoseCoral
-      PredictionOutcome.PENDING -> SmallCyan
+    when {
+      isCompletedParoliCycleWin -> BigAmber
+      item.outcome == PredictionOutcome.WIN -> WinEmerald
+      item.outcome == PredictionOutcome.LOSE -> LoseCoral
+      else -> SmallCyan
     }
   val outcomeLabel =
-    when (item.outcome) {
-      PredictionOutcome.WIN -> stringResource(R.string.label_win)
-      PredictionOutcome.LOSE -> stringResource(R.string.label_lose)
-      PredictionOutcome.PENDING -> stringResource(R.string.label_pending)
+    when {
+      isCompletedParoliCycleWin -> "★ 3-WIN CYCLE"
+      item.outcome == PredictionOutcome.WIN -> stringResource(R.string.label_win)
+      item.outcome == PredictionOutcome.LOSE -> stringResource(R.string.label_lose)
+      else -> stringResource(R.string.label_pending)
     }
 
   Row(
@@ -896,23 +977,40 @@ fun PredictionHistoryCardRow(item: PredictionHistoryItem) {
         .fillMaxWidth()
         .clip(RoundedCornerShape(14.dp))
         .background(ObsidianSurface)
-        .border(1.dp, ObsidianOutline.copy(alpha = 0.7f), RoundedCornerShape(14.dp))
+        .border(
+          width = 1.dp,
+          color = if (isCompletedParoliCycleWin) BigAmber.copy(alpha = 0.65f) else ObsidianOutline.copy(alpha = 0.7f),
+          shape = RoundedCornerShape(14.dp),
+        )
         .padding(horizontal = 14.dp, vertical = 12.dp)
         .testTag("history_row_${item.periodNumber}"),
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.SpaceBetween,
   ) {
     Column(modifier = Modifier.weight(1f)) {
-      Text(
-        text = item.periodNumber,
-        style = MaterialTheme.typography.bodySmall.copy(
-          fontFamily = MonoFontFamily,
-          fontWeight = FontWeight.SemiBold,
-        ),
-        color = TextPrimary,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+          text = item.periodNumber,
+          style = MaterialTheme.typography.bodySmall.copy(
+            fontFamily = MonoFontFamily,
+            fontWeight = FontWeight.SemiBold,
+          ),
+          color = TextPrimary,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        if (paroliStepLabel != null) {
+          Text(
+            text = paroliStepLabel,
+            style = MaterialTheme.typography.labelSmall.copy(
+              fontFamily = MonoFontFamily,
+              fontSize = 9.sp,
+              fontWeight = FontWeight.Bold,
+            ),
+            color = if (isCompletedParoliCycleWin) BigAmber else TextMuted,
+          )
+        }
+      }
       Spacer(modifier = Modifier.height(3.dp))
       Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(

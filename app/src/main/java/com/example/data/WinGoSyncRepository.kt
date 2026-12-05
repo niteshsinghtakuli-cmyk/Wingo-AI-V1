@@ -53,7 +53,8 @@ class WinGoSyncRepository(
     scope.launch {
       dao.observePredictionHistory(limit = 60).collect { entities ->
         val items = entities.map { it.toDomain() }
-        _liveState.update { it.copy(predictionHistory = items) }
+        val stats = com.example.model.ParoliCycleStats.fromHistoryNewestFirst(items)
+        _liveState.update { it.copy(predictionHistory = items, paroliStats = stats) }
       }
     }
     scope.launch {
@@ -214,8 +215,8 @@ class WinGoSyncRepository(
         val upcomingPeriod = WinGoHistoryParser.nextIssueNumber(latestDraw.issueNumber)
         val updatedHistory =
           dao.getPredictionHistorySnapshot(limit = 60).map { it.toDomain() }
-        val currentMartingaleStats =
-          com.example.model.MartingaleStats.fromHistoryNewestFirst(updatedHistory)
+        val currentParoliStats =
+          com.example.model.ParoliCycleStats.fromHistoryNewestFirst(updatedHistory)
 
         // Keep prediction locked for the active period if already recorded in Room
         val existingForUpcoming = dao.getPredictionByPeriod(upcomingPeriod)
@@ -258,11 +259,17 @@ class WinGoSyncRepository(
         lastKnownIssueNumber = latestDraw.issueNumber
         consecutiveFailures = 0
 
+        val refreshedHistory =
+          dao.getPredictionHistorySnapshot(limit = 60).map { it.toDomain() }
+        val finalParoliStats =
+          com.example.model.ParoliCycleStats.fromHistoryNewestFirst(refreshedHistory)
+
         _liveState.update { state ->
           state.copy(
             currentPrediction = activePrediction,
             recentDraws = fullWindow.take(30),
-            martingaleStats = currentMartingaleStats,
+            predictionHistory = refreshedHistory,
+            paroliStats = finalParoliStats,
             secondsRemaining = (60 - secondInMinute).coerceIn(1, 60),
             syncPhase = SyncPhase.LIVE,
             lastUpdatedMs = fetchedAtMs,

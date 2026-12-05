@@ -28,12 +28,12 @@
     <string name="btn_retry">Retry</string>
 
     <!-- Trends & History -->
-    <string name="section_signal_factors">6-Factor Pattern Engine</string>
-    <string name="section_martingale_guard">3-Level Recovery Guard</string>
-    <string name="martingale_level_label">LEVEL</string>
-    <string name="martingale_streak_label">LOSS STREAK</string>
-    <string name="martingale_max_streak_label">MAX STREAK</string>
-    <string name="martingale_within_3_label">≤3-LVL RECOVERY</string>
+    <string name="section_signal_factors">6-Factor Paroli Wave Engine</string>
+    <string name="section_paroli_tracker">Paroli 3-Win Compound Cycle</string>
+    <string name="paroli_cycles_won_label">3-WIN CYCLES</string>
+    <string name="paroli_chain_progress_label">CURRENT CHAIN</string>
+    <string name="paroli_best_streak_label">BEST WIN STREAK</string>
+    <string name="paroli_subtitle">3 consecutive wins = 1 Cycle Win (1x → 2x → 4x compound)</string>
     <string name="section_recent_draws">Recent 1M Draws</string>
     <string name="section_prediction_history">Prediction History</string>
     <string name="label_win">WIN</string>
@@ -41,8 +41,8 @@
     <string name="label_pending">LIVE</string>
     <string name="btn_clear_history">Clear</string>
     <string name="empty_history_title">No settled rounds yet</string>
-    <string name="empty_history_subtitle">Each 1-minute prediction is automatically verified as Win or Lose as soon as the draw closes.</string>
-    <string name="disclaimer_statistical">Statistical pattern &amp; probability analysis from live WinGo 1M draws. Draws are independent events; 3-level recovery minimizes bias lock-in but cannot guarantee outcomes.</string>
+    <string name="empty_history_subtitle">Each 1-minute prediction is verified automatically. Three consecutive wins complete 1 Paroli Cycle Win.</string>
+    <string name="disclaimer_statistical">Paroli 3-Win Wave Engine analyzes live WinGo 1M history for 3-round wave continuity. Draws are independent events; statistical models optimize edge but cannot guarantee streaks.</string>
 
     <!-- Overlay HUD -->
     <string name="hud_title">WinGo 1M</string>
