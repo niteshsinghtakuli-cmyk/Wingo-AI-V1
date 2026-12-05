@@ -1,0 +1,591 @@
+package com.example.overlay
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DragIndicator
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.R
+import com.example.model.BigSmall
+import com.example.model.PredictionHistoryItem
+import com.example.model.PredictionOutcome
+import com.example.model.SyncPhase
+import com.example.model.WinGoLiveState
+import com.example.ui.theme.BigAmber
+import com.example.ui.theme.LivePulseTeal
+import com.example.ui.theme.LoseCoral
+import com.example.ui.theme.MonoFontFamily
+import com.example.ui.theme.ObsidianBg
+import com.example.ui.theme.ObsidianOutline
+import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.SmallCyan
+import com.example.ui.theme.TextMuted
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.WarningGold
+import com.example.ui.theme.WinEmerald
+
+@Composable
+fun FloatingHudRoot(
+  state: WinGoLiveState,
+  isExpanded: Boolean,
+  hudOpacity: Float,
+  onExpand: () -> Unit,
+  onCollapse: () -> Unit,
+  onClose: () -> Unit,
+  onDragDelta: (dx: Float, dy: Float) -> Unit,
+) {
+  AnimatedContent(
+    targetState = isExpanded,
+    transitionSpec = {
+      (fadeIn(tween(180)) + scaleIn(initialScale = 0.90f, animationSpec = tween(180))) togetherWith
+        (fadeOut(tween(140)) + scaleOut(targetScale = 0.92f, animationSpec = tween(140)))
+    },
+    label = "hud_expand_transition",
+  ) { expanded ->
+    if (expanded) {
+      ExpandedHudPanel(
+        state = state,
+        hudOpacity = hudOpacity,
+        onCollapse = onCollapse,
+        onClose = onClose,
+        onDragDelta = onDragDelta,
+      )
+    } else {
+      CollapsedHudBubble(
+        state = state,
+        hudOpacity = hudOpacity,
+        onExpand = onExpand,
+        onDragDelta = onDragDelta,
+      )
+    }
+  }
+}
+
+@Composable
+fun CollapsedHudBubble(
+  state: WinGoLiveState,
+  hudOpacity: Float,
+  onExpand: () -> Unit,
+  onDragDelta: (dx: Float, dy: Float) -> Unit,
+) {
+  val prediction = state.currentPrediction
+  val accentColor =
+    when (prediction?.prediction) {
+      BigSmall.BIG -> BigAmber
+      BigSmall.SMALL -> SmallCyan
+      null -> LivePulseTeal
+    }
+  val progress = (state.secondsRemaining.coerceIn(0, 60) / 60f)
+  val expandDescription = stringResource(R.string.cd_expand_hud)
+
+  Box(
+    modifier =
+      Modifier
+        .size(60.dp)
+        .clip(CircleShape)
+        .background(ObsidianBg.copy(alpha = (hudOpacity + 0.08f).coerceAtMost(0.92f)))
+        .pointerInput(Unit) {
+          detectDragGestures { change, dragAmount ->
+            change.consume()
+            onDragDelta(dragAmount.x, dragAmount.y)
+          }
+        }
+        .clickable(onClick = onExpand)
+        .semantics { contentDescription = expandDescription }
+        .testTag("floating_hud_bubble"),
+    contentAlignment = Alignment.Center,
+  ) {
+    Canvas(modifier = Modifier.size(60.dp)) {
+      val strokePx = 3.dp.toPx()
+      val inset = strokePx / 2f + 1.dp.toPx()
+      val arcSize = Size(size.width - inset * 2f, size.height - inset * 2f)
+      drawArc(
+        color = ObsidianOutline.copy(alpha = 0.65f),
+        startAngle = 0f,
+        sweepAngle = 360f,
+        useCenter = false,
+        topLeft = Offset(inset, inset),
+        size = arcSize,
+        style = Stroke(width = strokePx, cap = StrokeCap.Round),
+      )
+      drawArc(
+        color = accentColor,
+        startAngle = -90f,
+        sweepAngle = 360f * progress,
+        useCenter = false,
+        topLeft = Offset(inset, inset),
+        size = arcSize,
+        style = Stroke(width = strokePx, cap = StrokeCap.Round),
+      )
+    }
+
+    Column(
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.Center,
+    ) {
+      Text(
+        text = prediction?.prediction?.shortCode ?: "—",
+        style = MaterialTheme.typography.titleMedium.copy(
+          fontWeight = FontWeight.Bold,
+          fontSize = 18.sp,
+          lineHeight = 19.sp,
+        ),
+        color = accentColor,
+      )
+      Text(
+        text = "${state.secondsRemaining}s",
+        style = MaterialTheme.typography.labelSmall.copy(
+          fontFamily = MonoFontFamily,
+          fontSize = 10.sp,
+          lineHeight = 11.sp,
+        ),
+        color = TextPrimary.copy(alpha = 0.90f),
+      )
+    }
+  }
+}
+
+/**
+ * Semi-transparent floating HUD panel strictly displaying:
+ * 1. Upcoming Period No.
+ * 2. Current Round Big/Small Prediction & Accuracy Percentage
+ * 3. History of previous predictions (WIN / LOSE)
+ */
+@Composable
+fun ExpandedHudPanel(
+  state: WinGoLiveState,
+  hudOpacity: Float,
+  onCollapse: () -> Unit,
+  onClose: () -> Unit,
+  onDragDelta: (dx: Float, dy: Float) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val prediction = state.currentPrediction
+  val accentColor =
+    when (prediction?.prediction) {
+      BigSmall.BIG -> BigAmber
+      BigSmall.SMALL -> SmallCyan
+      null -> LivePulseTeal
+    }
+
+  val pulseTransition = rememberInfiniteTransition(label = "hud_live_pulse")
+  val pulseAlpha by
+    pulseTransition.animateFloat(
+      initialValue = 0.35f,
+      targetValue = 1.0f,
+      animationSpec = infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+      label = "pulse_alpha",
+    )
+
+  val panelBg = ObsidianBg.copy(alpha = hudOpacity.coerceIn(0.45f, 0.92f))
+  val innerSurface = ObsidianSurface.copy(alpha = (hudOpacity * 0.72f).coerceIn(0.32f, 0.75f))
+  val shape = RoundedCornerShape(16.dp)
+
+  Column(
+    modifier =
+      modifier
+        .width(264.dp)
+        .clip(shape)
+        .background(panelBg)
+        .border(1.dp, accentColor.copy(alpha = 0.42f), shape)
+        .padding(horizontal = 12.dp, vertical = 10.dp)
+        .testTag("floating_hud_panel"),
+  ) {
+    // Draggable compact top bar
+    Row(
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .pointerInput(Unit) {
+            detectDragGestures { change, dragAmount ->
+              change.consume()
+              onDragDelta(dragAmount.x, dragAmount.y)
+            }
+          },
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Icon(
+        imageVector = Icons.Rounded.DragIndicator,
+        contentDescription = null,
+        tint = TextMuted,
+        modifier = Modifier.size(16.dp),
+      )
+      Spacer(modifier = Modifier.width(4.dp))
+      Box(
+        modifier =
+          Modifier
+            .size(7.dp)
+            .clip(CircleShape)
+            .background(
+              when (state.syncPhase) {
+                SyncPhase.LIVE -> LivePulseTeal.copy(alpha = pulseAlpha)
+                SyncPhase.SETTLING -> WarningGold.copy(alpha = pulseAlpha)
+                SyncPhase.CONNECTING -> SmallCyan.copy(alpha = pulseAlpha)
+                SyncPhase.RECONNECTING -> LoseCoral.copy(alpha = pulseAlpha)
+              }
+            )
+      )
+      Spacer(modifier = Modifier.width(6.dp))
+      Text(
+        text = stringResource(R.string.hud_title),
+        style = MaterialTheme.typography.labelLarge,
+        color = TextPrimary,
+      )
+      Spacer(modifier = Modifier.weight(1f))
+
+      // Synced 1-minute countdown chip
+      Box(
+        modifier =
+          Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(innerSurface)
+            .border(0.75.dp, ObsidianOutline.copy(alpha = 0.7f), RoundedCornerShape(6.dp))
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+      ) {
+        Text(
+          text =
+            if (state.syncPhase == SyncPhase.SETTLING) {
+              "SYNC"
+            } else {
+              String.format(java.util.Locale.US, "00:%02d", state.secondsRemaining.coerceIn(0, 59))
+            },
+          style = MaterialTheme.typography.labelSmall.copy(
+            fontFamily = MonoFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = 11.sp,
+          ),
+          color = if (state.secondsRemaining <= 5) WarningGold else TextPrimary,
+        )
+      }
+
+      Spacer(modifier = Modifier.width(2.dp))
+      IconButton(
+        onClick = onCollapse,
+        modifier = Modifier.size(32.dp).testTag("hud_minimize_button"),
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.Remove,
+          contentDescription = stringResource(R.string.cd_minimize_hud),
+          tint = TextSecondary,
+          modifier = Modifier.size(18.dp),
+        )
+      }
+      IconButton(
+        onClick = onClose,
+        modifier = Modifier.size(32.dp).testTag("hud_close_button"),
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.Close,
+          contentDescription = stringResource(R.string.cd_close_hud),
+          tint = TextSecondary,
+          modifier = Modifier.size(16.dp),
+        )
+      }
+    }
+
+    Spacer(modifier = Modifier.height(6.dp))
+
+    // Upcoming Period No.
+    Row(
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .clip(RoundedCornerShape(10.dp))
+          .background(innerSurface)
+          .padding(horizontal = 10.dp, vertical = 6.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+      Text(
+        text = stringResource(R.string.hud_period_short),
+        style = MaterialTheme.typography.labelSmall,
+        color = TextMuted,
+      )
+      Text(
+        text = prediction?.upcomingPeriod ?: "Fetching…",
+        style = MaterialTheme.typography.labelLarge.copy(
+          fontFamily = MonoFontFamily,
+          fontWeight = FontWeight.SemiBold,
+          fontSize = 12.sp,
+        ),
+        color = TextPrimary,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.testTag("hud_period_text"),
+      )
+    }
+
+    Spacer(modifier = Modifier.height(8.dp))
+
+    // Current Round Prediction + Accuracy Percentage
+    Row(
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .clip(RoundedCornerShape(12.dp))
+          .background(accentColor.copy(alpha = 0.14f))
+          .border(1.dp, accentColor.copy(alpha = 0.48f), RoundedCornerShape(12.dp))
+          .padding(horizontal = 12.dp, vertical = 10.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+      Column {
+        Text(
+          text = stringResource(R.string.label_next_prediction),
+          style = MaterialTheme.typography.labelSmall,
+          color = TextSecondary,
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+          text = prediction?.prediction?.label ?: "—",
+          style = MaterialTheme.typography.headlineMedium.copy(
+            fontWeight = FontWeight.Bold,
+            fontSize = 26.sp,
+            lineHeight = 28.sp,
+          ),
+          color = accentColor,
+          modifier = Modifier.testTag("hud_prediction_text"),
+        )
+      }
+
+      Column(horizontalAlignment = Alignment.End) {
+        Text(
+          text = stringResource(R.string.label_accuracy),
+          style = MaterialTheme.typography.labelSmall,
+          color = TextSecondary,
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+          text = prediction?.let { "${it.accuracyPercent}%" } ?: "--%",
+          style = MaterialTheme.typography.headlineSmall.copy(
+            fontFamily = MonoFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = 22.sp,
+          ),
+          color = TextPrimary,
+          modifier = Modifier.testTag("hud_accuracy_text"),
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        AccuracyMiniBar(
+          percent = prediction?.accuracyPercent ?: 0,
+          accentColor = accentColor,
+        )
+      }
+    }
+
+    Spacer(modifier = Modifier.height(9.dp))
+    HorizontalDivider(color = ObsidianOutline.copy(alpha = 0.55f), thickness = 0.75.dp)
+    Spacer(modifier = Modifier.height(7.dp))
+
+    // History section header
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+      Text(
+        text = stringResource(R.string.hud_history_header),
+        style = MaterialTheme.typography.labelSmall,
+        color = TextMuted,
+      )
+      if (state.totalSettled > 0) {
+        val losses = state.totalSettled - state.totalWins
+        Text(
+          text = "${state.totalWins}W · ${losses}L",
+          style = MaterialTheme.typography.labelSmall.copy(
+            fontFamily = MonoFontFamily,
+            fontWeight = FontWeight.Bold,
+          ),
+          color = if ((state.winRatePercent ?: 0) >= 50) WinEmerald else LoseCoral,
+        )
+      }
+    }
+
+    Spacer(modifier = Modifier.height(5.dp))
+
+    // Previous predictions (WIN / LOSE) list
+    val settledHistory =
+      state.predictionHistory.filter { it.outcome != PredictionOutcome.PENDING }.take(15)
+
+    if (settledHistory.isEmpty()) {
+      Box(
+        modifier =
+          Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(innerSurface)
+            .padding(vertical = 10.dp, horizontal = 8.dp),
+        contentAlignment = Alignment.Center,
+      ) {
+        Text(
+          text = stringResource(R.string.hud_no_history),
+          style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+          color = TextMuted,
+        )
+      }
+    } else {
+      LazyColumn(
+        modifier = Modifier.fillMaxWidth().heightIn(max = 128.dp).testTag("hud_history_list"),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        items(settledHistory, key = { it.periodNumber }) { item ->
+          HudHistoryRow(item = item, rowBg = innerSurface)
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun AccuracyMiniBar(percent: Int, accentColor: Color) {
+  val fillFraction = (percent.coerceIn(0, 100) / 100f)
+  Box(
+    modifier =
+      Modifier
+        .width(64.dp)
+        .height(4.dp)
+        .clip(CircleShape)
+        .background(ObsidianOutline.copy(alpha = 0.65f)),
+  ) {
+    Box(
+      modifier =
+        Modifier
+          .fillMaxWidth(fillFraction)
+          .height(4.dp)
+          .clip(CircleShape)
+          .background(accentColor),
+    )
+  }
+}
+
+@Composable
+private fun HudHistoryRow(item: PredictionHistoryItem, rowBg: Color) {
+  val predColor = if (item.predicted == BigSmall.BIG) BigAmber else SmallCyan
+  val outcomeColor =
+    when (item.outcome) {
+      PredictionOutcome.WIN -> WinEmerald
+      PredictionOutcome.LOSE -> LoseCoral
+      PredictionOutcome.PENDING -> TextMuted
+    }
+  val outcomeLabel =
+    when (item.outcome) {
+      PredictionOutcome.WIN -> stringResource(R.string.label_win)
+      PredictionOutcome.LOSE -> stringResource(R.string.label_lose)
+      PredictionOutcome.PENDING -> stringResource(R.string.label_pending)
+    }
+
+  Row(
+    modifier =
+      Modifier
+        .fillMaxWidth()
+        .clip(RoundedCornerShape(8.dp))
+        .background(rowBg)
+        .padding(horizontal = 8.dp, vertical = 5.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.SpaceBetween,
+  ) {
+    Text(
+      text = "…${item.shortPeriod}",
+      style = MaterialTheme.typography.labelSmall.copy(
+        fontFamily = MonoFontFamily,
+        fontSize = 11.sp,
+      ),
+      color = TextSecondary,
+    )
+
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+      Text(
+        text = item.predicted.label,
+        style = MaterialTheme.typography.labelSmall.copy(
+          fontWeight = FontWeight.Bold,
+          fontSize = 11.sp,
+        ),
+        color = predColor,
+      )
+      if (item.actualDigit != null) {
+        Text(
+          text = "(${item.actualDigit})",
+          style = MaterialTheme.typography.labelSmall.copy(
+            fontFamily = MonoFontFamily,
+            fontSize = 10.sp,
+          ),
+          color = TextMuted,
+        )
+      }
+    }
+
+    Box(
+      modifier =
+        Modifier
+          .clip(RoundedCornerShape(5.dp))
+          .background(outcomeColor.copy(alpha = 0.18f))
+          .border(0.75.dp, outcomeColor.copy(alpha = 0.55f), RoundedCornerShape(5.dp))
+          .padding(horizontal = 6.dp, vertical = 2.dp),
+    ) {
+      Text(
+        text = outcomeLabel,
+        style = MaterialTheme.typography.labelSmall.copy(
+          fontWeight = FontWeight.Bold,
+          fontSize = 10.sp,
+        ),
+        color = outcomeColor,
+      )
+    }
+  }
+}

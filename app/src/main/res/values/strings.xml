@@ -1,0 +1,61 @@
+<resources>
+    <string name="app_name">WinGo Pulse</string>
+    <string name="app_subtitle">1M Big/Small Signal HUD</string>
+
+    <!-- Overlay Controls -->
+    <string name="overlay_card_title">Floating Overlay HUD</string>
+    <string name="overlay_permission_required">Permission Required</string>
+    <string name="overlay_permission_granted">Ready Over Apps</string>
+    <string name="overlay_active_status">Floating HUD Active</string>
+    <string name="overlay_permission_desc">Allow display over other apps so the semi-transparent signal icon floats above WinGo.</string>
+    <string name="btn_grant_overlay">Grant Display Permission</string>
+    <string name="btn_start_hud">Launch Floating HUD</string>
+    <string name="btn_stop_hud">Stop Floating HUD</string>
+    <string name="hud_opacity_label">HUD Transparency</string>
+    <string name="btn_preview_hud">Preview Panel</string>
+
+    <!-- Live Prediction -->
+    <string name="label_upcoming_period">UPCOMING PERIOD</string>
+    <string name="label_next_prediction">PREDICTION</string>
+    <string name="label_accuracy">ACCURACY</string>
+    <string name="label_syncing">SYNCING ROUND…</string>
+    <string name="label_awaiting_result">SETTLING RESULT…</string>
+    <string name="label_synced_live">LIVE 1M SYNC</string>
+    <string name="label_offline_retry">RECONNECTING</string>
+    <string name="prediction_big">BIG</string>
+    <string name="prediction_small">SMALL</string>
+    <string name="btn_refresh_now">Refresh Feed</string>
+    <string name="btn_retry">Retry</string>
+
+    <!-- Trends & History -->
+    <string name="section_signal_factors">Probability Factors</string>
+    <string name="section_recent_draws">Recent 1M Draws</string>
+    <string name="section_prediction_history">Prediction History</string>
+    <string name="label_win">WIN</string>
+    <string name="label_lose">LOSE</string>
+    <string name="label_pending">LIVE</string>
+    <string name="btn_clear_history">Clear</string>
+    <string name="empty_history_title">No settled rounds yet</string>
+    <string name="empty_history_subtitle">Each 1-minute prediction is automatically verified as Win or Lose as soon as the draw closes.</string>
+    <string name="disclaimer_statistical">Statistical trend analysis from public WinGo 1M history. Draws are independent probabilistic events.</string>
+
+    <!-- Overlay HUD -->
+    <string name="hud_title">WinGo 1M</string>
+    <string name="hud_period_short">PERIOD</string>
+    <string name="hud_history_header">RECENT SIGNALS</string>
+    <string name="hud_no_history">Tracking starts after current round</string>
+    <string name="cd_expand_hud">Expand WinGo prediction panel</string>
+    <string name="cd_minimize_hud">Minimize prediction panel to floating icon</string>
+    <string name="cd_close_hud">Close floating overlay</string>
+    <string name="cd_refresh_feed">Refresh live history feed</string>
+    <string name="cd_toggle_factors">Toggle probability factor details</string>
+    <string name="cd_clear_history">Clear prediction history</string>
+    <string name="cd_app_emblem">WinGo Pulse emblem</string>
+
+    <!-- Foreground Notification -->
+    <string name="notif_channel_name">WinGo Live HUD Sync</string>
+    <string name="notif_channel_desc">Keeps the floating WinGo 1M prediction HUD synced every minute.</string>
+    <string name="notif_title">WinGo Pulse HUD Active</string>
+    <string name="notif_text_format">Period %1$s • %2$s (%3$d%%)</string>
+    <string name="notif_action_stop">Stop HUD</string>
+</resources>

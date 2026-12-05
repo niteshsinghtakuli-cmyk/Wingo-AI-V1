@@ -1,0 +1,6 @@
+{
+  "name": "WinGo Pulse",
+  "description": "Real-time WinGo 1M Big/Small statistical trend analyzer with a semi-transparent floating HUD overlay and win/loss prediction tracker.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
