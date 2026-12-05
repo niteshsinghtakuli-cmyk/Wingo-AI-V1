@@ -107,6 +107,10 @@ fun WinGoDashboardScreen(
           )
         }
 
+        item(key = "martingale_guard") {
+          MartingaleGuardCard(stats = state.martingaleStats)
+        }
+
         item(key = "overlay_controls") {
           OverlayControlCard(
             hasOverlayPermission = hasOverlayPermission,

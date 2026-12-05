@@ -212,10 +212,20 @@ class WinGoSyncRepository(
         settlePendingPredictions(fullWindow, fetchedAtMs)
 
         val upcomingPeriod = WinGoHistoryParser.nextIssueNumber(latestDraw.issueNumber)
+        val updatedHistory =
+          dao.getPredictionHistorySnapshot(limit = 60).map { it.toDomain() }
+        val currentMartingaleStats =
+          com.example.model.MartingaleStats.fromHistoryNewestFirst(updatedHistory)
 
         // Keep prediction locked for the active period if already recorded in Room
         val existingForUpcoming = dao.getPredictionByPeriod(upcomingPeriod)
-        val computedPrediction = predictionEngine.predict(fullWindow, upcomingPeriod, fetchedAtMs)
+        val computedPrediction =
+          predictionEngine.predict(
+            drawsNewestFirst = fullWindow,
+            upcomingPeriod = upcomingPeriod,
+            nowMs = fetchedAtMs,
+            recentPredictionsNewestFirst = updatedHistory,
+          )
 
         val activePrediction =
           if (existingForUpcoming != null) {
@@ -252,6 +262,7 @@ class WinGoSyncRepository(
           state.copy(
             currentPrediction = activePrediction,
             recentDraws = fullWindow.take(30),
+            martingaleStats = currentMartingaleStats,
             secondsRemaining = (60 - secondInMinute).coerceIn(1, 60),
             syncPhase = SyncPhase.LIVE,
             lastUpdatedMs = fetchedAtMs,
@@ -295,7 +306,12 @@ class WinGoSyncRepository(
           }
       if (cached.isNotEmpty()) {
         val upcoming = WinGoHistoryParser.nextIssueNumber(cached.first().issueNumber)
-        val fallbackPred = predictionEngine.predict(cached, upcoming)
+        val fallbackPred =
+          predictionEngine.predict(
+            drawsNewestFirst = cached,
+            upcomingPeriod = upcoming,
+            recentPredictionsNewestFirst = _liveState.value.predictionHistory,
+          )
         _liveState.update {
           it.copy(
             currentPrediction = fallbackPred,

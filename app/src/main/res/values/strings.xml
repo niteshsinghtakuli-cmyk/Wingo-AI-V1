@@ -28,7 +28,12 @@
     <string name="btn_retry">Retry</string>
 
     <!-- Trends & History -->
-    <string name="section_signal_factors">Probability Factors</string>
+    <string name="section_signal_factors">6-Factor Pattern Engine</string>
+    <string name="section_martingale_guard">3-Level Recovery Guard</string>
+    <string name="martingale_level_label">LEVEL</string>
+    <string name="martingale_streak_label">LOSS STREAK</string>
+    <string name="martingale_max_streak_label">MAX STREAK</string>
+    <string name="martingale_within_3_label">≤3-LVL RECOVERY</string>
     <string name="section_recent_draws">Recent 1M Draws</string>
     <string name="section_prediction_history">Prediction History</string>
     <string name="label_win">WIN</string>
@@ -37,7 +42,7 @@
     <string name="btn_clear_history">Clear</string>
     <string name="empty_history_title">No settled rounds yet</string>
     <string name="empty_history_subtitle">Each 1-minute prediction is automatically verified as Win or Lose as soon as the draw closes.</string>
-    <string name="disclaimer_statistical">Statistical trend analysis from public WinGo 1M history. Draws are independent probabilistic events.</string>
+    <string name="disclaimer_statistical">Statistical pattern &amp; probability analysis from live WinGo 1M draws. Draws are independent events; 3-level recovery minimizes bias lock-in but cannot guarantee outcomes.</string>
 
     <!-- Overlay HUD -->
     <string name="hud_title">WinGo 1M</string>

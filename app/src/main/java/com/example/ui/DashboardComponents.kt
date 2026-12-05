@@ -68,6 +68,7 @@ import com.example.data.local.HudPreferences
 import com.example.model.BigSmall
 import com.example.model.DrawResult
 import com.example.model.FactorScore
+import com.example.model.MartingaleStats
 import com.example.model.PredictionHistoryItem
 import com.example.model.PredictionOutcome
 import com.example.model.SyncPhase
@@ -194,18 +195,26 @@ fun LivePredictionHeroCard(
         )
         if (prediction != null) {
           Spacer(modifier = Modifier.height(6.dp))
+          val insight = prediction.patternInsight
+          val badgeColor =
+            if (insight?.isBreakSignal == true) WarningGold else accentColor
           Box(
             modifier =
               Modifier
                 .clip(RoundedCornerShape(6.dp))
                 .background(ObsidianBg.copy(alpha = 0.65f))
-                .border(0.75.dp, ObsidianOutline, RoundedCornerShape(6.dp))
+                .border(0.75.dp, badgeColor.copy(alpha = 0.50f), RoundedCornerShape(6.dp))
                 .padding(horizontal = 8.dp, vertical = 3.dp),
           ) {
             Text(
-              text = "${prediction.regimeTag} · ${prediction.sampleSize} rounds",
+              text =
+                if (insight != null) {
+                  "${insight.patternName} · ${insight.actionLabel}"
+                } else {
+                  "${prediction.regimeTag} · ${prediction.sampleSize} rounds"
+                },
               style = MaterialTheme.typography.labelSmall,
-              color = TextSecondary,
+              color = badgeColor,
             )
           }
         }
@@ -248,6 +257,35 @@ fun LivePredictionHeroCard(
                 .background(accentColor),
           )
         }
+      }
+    }
+
+    if (prediction?.patternInsight != null) {
+      Spacer(modifier = Modifier.height(10.dp))
+      Row(
+        modifier =
+          Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(ObsidianSurfaceElevated)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Text(
+          text = prediction.patternInsight.detail,
+          style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+          color = TextSecondary,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+          text = "${prediction.sampleSize}R",
+          style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+          color = TextMuted,
+        )
       }
     }
 
@@ -431,6 +469,119 @@ private fun FactorBreakdownRow(factor: FactorScore) {
       text = factor.summary,
       style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
       color = TextMuted,
+    )
+  }
+}
+
+@Composable
+fun MartingaleGuardCard(
+  stats: MartingaleStats,
+  modifier: Modifier = Modifier,
+) {
+  val levelColor =
+    when (stats.currentLevel) {
+      1 -> WinEmerald
+      2 -> WarningGold
+      else -> LoseCoral
+    }
+  val cardShape = RoundedCornerShape(18.dp)
+
+  Column(
+    modifier =
+      modifier
+        .fillMaxWidth()
+        .clip(cardShape)
+        .background(ObsidianSurface)
+        .border(1.dp, levelColor.copy(alpha = 0.35f), cardShape)
+        .padding(horizontal = 14.dp, vertical = 12.dp)
+        .testTag("martingale_guard_card"),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+      Text(
+        text = stringResource(R.string.section_martingale_guard),
+        style = MaterialTheme.typography.titleSmall,
+        color = TextPrimary,
+      )
+      Box(
+        modifier =
+          Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(levelColor.copy(alpha = 0.16f))
+            .border(0.75.dp, levelColor.copy(alpha = 0.55f), RoundedCornerShape(6.dp))
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+      ) {
+        Text(
+          text = "L${stats.currentLevel} / 3",
+          style = MaterialTheme.typography.labelSmall.copy(
+            fontFamily = MonoFontFamily,
+            fontWeight = FontWeight.Bold,
+          ),
+          color = levelColor,
+        )
+      }
+    }
+
+    Spacer(modifier = Modifier.height(10.dp))
+
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      MartingaleMetricTile(
+        label = stringResource(R.string.martingale_streak_label),
+        value = "${stats.currentLossStreak}L",
+        valueColor = if (stats.currentLossStreak >= 2) LoseCoral else if (stats.currentLossStreak == 1) WarningGold else WinEmerald,
+        modifier = Modifier.weight(1f),
+      )
+      MartingaleMetricTile(
+        label = stringResource(R.string.martingale_max_streak_label),
+        value = "${stats.maxLossStreak}L",
+        valueColor = if (stats.maxLossStreak <= 2) WinEmerald else LoseCoral,
+        modifier = Modifier.weight(1f),
+      )
+      MartingaleMetricTile(
+        label = stringResource(R.string.martingale_within_3_label),
+        value = stats.withinThreeRatePercent?.let { "$it%" } ?: "--%",
+        valueColor = SmallCyan,
+        modifier = Modifier.weight(1f),
+      )
+    }
+  }
+}
+
+@Composable
+private fun MartingaleMetricTile(
+  label: String,
+  value: String,
+  valueColor: Color,
+  modifier: Modifier = Modifier,
+) {
+  Column(
+    modifier =
+      modifier
+        .clip(RoundedCornerShape(10.dp))
+        .background(ObsidianSurfaceElevated)
+        .padding(horizontal = 10.dp, vertical = 8.dp),
+    horizontalAlignment = Alignment.CenterHorizontally,
+  ) {
+    Text(
+      text = label,
+      style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+      color = TextMuted,
+      maxLines = 1,
+    )
+    Spacer(modifier = Modifier.height(3.dp))
+    Text(
+      text = value,
+      style = MaterialTheme.typography.titleMedium.copy(
+        fontFamily = MonoFontFamily,
+        fontWeight = FontWeight.Bold,
+      ),
+      color = valueColor,
     )
   }
 }

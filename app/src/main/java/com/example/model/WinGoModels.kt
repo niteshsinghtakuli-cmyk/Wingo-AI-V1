@@ -39,6 +39,67 @@ data class FactorScore(
   val summary: String,
 )
 
+data class PatternInsight(
+  val patternName: String,
+  val actionLabel: String,
+  val isBreakSignal: Boolean,
+  val detail: String,
+)
+
+data class MartingaleStats(
+  val currentLossStreak: Int = 0,
+  val currentLevel: Int = 1,
+  val maxLossStreak: Int = 0,
+  val totalCycles: Int = 0,
+  val cyclesWonWithinThree: Int = 0,
+) {
+  val withinThreeRatePercent: Int?
+    get() = if (totalCycles > 0) ((cyclesWonWithinThree * 100.0) / totalCycles).toInt() else null
+
+  companion object {
+    fun fromHistoryNewestFirst(history: List<PredictionHistoryItem>): MartingaleStats {
+      val settledChrono =
+        history
+          .filter { it.outcome == PredictionOutcome.WIN || it.outcome == PredictionOutcome.LOSE }
+          .asReversed()
+
+      if (settledChrono.isEmpty()) return MartingaleStats()
+
+      var maxStreak = 0
+      var runningLoss = 0
+      var totalCycles = 0
+      var wonWithinThree = 0
+
+      for (item in settledChrono) {
+        if (item.outcome == PredictionOutcome.WIN) {
+          totalCycles++
+          if (runningLoss <= 2) {
+            wonWithinThree++
+          }
+          runningLoss = 0
+        } else {
+          runningLoss++
+          if (runningLoss > maxStreak) {
+            maxStreak = runningLoss
+          }
+        }
+      }
+
+      // If currently on an open loss streak >= 3, count it as a breached cycle in progress
+      val openBreached = if (runningLoss >= 3) 1 else 0
+      val level = (runningLoss + 1).coerceIn(1, 3)
+
+      return MartingaleStats(
+        currentLossStreak = runningLoss,
+        currentLevel = level,
+        maxLossStreak = maxStreak,
+        totalCycles = totalCycles + openBreached,
+        cyclesWonWithinThree = wonWithinThree,
+      )
+    }
+  }
+}
+
 data class PredictionResult(
   val upcomingPeriod: String,
   val prediction: BigSmall,
@@ -46,6 +107,8 @@ data class PredictionResult(
   val bigProbability: Double,
   val factors: List<FactorScore>,
   val regimeTag: String,
+  val patternInsight: PatternInsight? = null,
+  val martingaleLevel: Int = 1,
   val sampleSize: Int,
   val generatedAtMs: Long,
 )
@@ -75,6 +138,7 @@ data class WinGoLiveState(
   val currentPrediction: PredictionResult? = null,
   val recentDraws: List<DrawResult> = emptyList(),
   val predictionHistory: List<PredictionHistoryItem> = emptyList(),
+  val martingaleStats: MartingaleStats = MartingaleStats(),
   val secondsRemaining: Int = 60,
   val syncPhase: SyncPhase = SyncPhase.CONNECTING,
   val lastUpdatedMs: Long? = null,

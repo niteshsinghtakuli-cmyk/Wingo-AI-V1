@@ -12,6 +12,9 @@ interface WinGoDao {
   @Query("SELECT * FROM prediction_history ORDER BY periodNumber DESC LIMIT :limit")
   fun observePredictionHistory(limit: Int = 60): Flow<List<PredictionEntity>>
 
+  @Query("SELECT * FROM prediction_history ORDER BY periodNumber DESC LIMIT :limit")
+  suspend fun getPredictionHistorySnapshot(limit: Int = 60): List<PredictionEntity>
+
   @Query("SELECT * FROM prediction_history WHERE periodNumber = :periodNumber LIMIT 1")
   suspend fun getPredictionByPeriod(periodNumber: String): PredictionEntity?
 

@@ -352,11 +352,37 @@ fun ExpandedHudPanel(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-      Text(
-        text = stringResource(R.string.hud_period_short),
-        style = MaterialTheme.typography.labelSmall,
-        color = TextMuted,
-      )
+      val lvl = state.martingaleStats.currentLevel
+      val lvlColor =
+        when (lvl) {
+          1 -> WinEmerald
+          2 -> WarningGold
+          else -> LoseCoral
+        }
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        Text(
+          text = stringResource(R.string.hud_period_short),
+          style = MaterialTheme.typography.labelSmall,
+          color = TextMuted,
+        )
+        Box(
+          modifier =
+            Modifier
+              .clip(RoundedCornerShape(4.dp))
+              .background(lvlColor.copy(alpha = 0.16f))
+              .padding(horizontal = 4.dp, vertical = 1.dp),
+        ) {
+          Text(
+            text = "L$lvl",
+            style = MaterialTheme.typography.labelSmall.copy(
+              fontFamily = MonoFontFamily,
+              fontWeight = FontWeight.Bold,
+              fontSize = 9.sp,
+            ),
+            color = lvlColor,
+          )
+        }
+      }
       Text(
         text = prediction?.upcomingPeriod ?: "Fetching…",
         style = MaterialTheme.typography.labelLarge.copy(
@@ -385,7 +411,7 @@ fun ExpandedHudPanel(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-      Column {
+      Column(modifier = Modifier.weight(1f)) {
         Text(
           text = stringResource(R.string.label_next_prediction),
           style = MaterialTheme.typography.labelSmall,
@@ -402,6 +428,16 @@ fun ExpandedHudPanel(
           color = accentColor,
           modifier = Modifier.testTag("hud_prediction_text"),
         )
+        if (prediction?.patternInsight != null) {
+          Spacer(modifier = Modifier.height(2.dp))
+          Text(
+            text = "${prediction.patternInsight.patternName} · ${prediction.patternInsight.actionLabel}",
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+            color = if (prediction.patternInsight.isBreakSignal) WarningGold else TextSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
       }
 
       Column(horizontalAlignment = Alignment.End) {
