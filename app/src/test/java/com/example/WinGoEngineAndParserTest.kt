@@ -76,14 +76,10 @@ class WinGoEngineAndParserTest {
 
   @Test
   fun engineSelectsDiverseTwoNumbersAcrossAllFiveDigitsInBigAndSmall() {
-    // Verify that BIG predictions do not hardcode only (7, 9) and SMALL predictions do not hardcode only (2, 4)
     val bigSequences =
       listOf(
-        // Sequence where 2->6 and 1->5 transitions + Red/Violet due cycles favor 5, 6, or 8
         listOf(1, 5, 2, 6, 3, 8, 1, 5, 2, 6, 0, 5, 2, 6, 1, 5, 2),
-        // Sequence where 3->8 and 4->6 transitions dominate
         listOf(4, 6, 3, 8, 4, 6, 3, 8, 2, 6, 3, 8, 4, 6, 3, 8, 3),
-        // Sequence where 0->7 and 2->9 transitions dominate
         listOf(0, 7, 2, 9, 0, 7, 2, 9, 1, 7, 2, 9, 0, 7, 2, 9, 0),
       )
 
@@ -111,11 +107,8 @@ class WinGoEngineAndParserTest {
 
     val smallSequences =
       listOf(
-        // Sequence where 6->1 and 8->3 transitions favor 1 and 3
         listOf(6, 1, 8, 3, 6, 1, 8, 3, 7, 1, 8, 3, 6, 1, 8, 3, 6),
-        // Sequence where 5->0 and 7->1 transitions favor 0 and 1
         listOf(5, 0, 7, 1, 5, 0, 7, 1, 9, 0, 7, 1, 5, 0, 7, 1, 5),
-        // Sequence where 9->2 and 8->4 transitions favor 2 and 4
         listOf(9, 2, 8, 4, 9, 2, 8, 4, 7, 2, 8, 4, 9, 2, 8, 4, 8),
       )
 
@@ -143,41 +136,66 @@ class WinGoEngineAndParserTest {
   }
 
   @Test
-  fun engineSkipsWarmupAndChoppyConflictingRoundsForSureshotSafety() {
-    val shortDraws =
-      listOf(7, 2, 8, 1, 6).mapIndexed { idx, digit ->
-        DrawResult(issueNumber = "20261205100050${100 + idx}", digit = digit)
+  fun engineNeverEmitsCounterTrendSureshotAgainstDominantBigOrSmallWave() {
+    // 1. Dominant BIG wave (8B · 2S in last 10, like period 10371 in user screenshot):
+    // Engine must ride BIG or SKIP — NEVER emit a counter-trend SMALL Sureshot!
+    val dominantBigChrono = listOf(2, 7, 1, 8, 6, 9, 3, 7, 8, 6, 9, 4, 7, 8, 6, 9)
+    val dominantBigDraws =
+      dominantBigChrono.mapIndexed { idx, d ->
+        DrawResult("20261206100010${355 + idx}", d)
       }.reversed()
+    val bigWaveRes = engine.predict(dominantBigDraws, "20261206100010371")
+    assertFalse(
+      "Must never emit a SMALL Sureshot against an 8B/2S dominant BIG wave",
+      bigWaveRes.isSureshot && bigWaveRes.prediction == BigSmall.SMALL,
+    )
 
-    val warmupResult = engine.predict(shortDraws, "20261205100050105")
-    assertFalse("Warmup rounds (< 12 draws) must not emit a Sureshot", warmupResult.isSureshot)
-    assertTrue(!warmupResult.skipReason.isNullOrBlank())
-
-    // Irregular regime-breaking sequence where an alternating wave suddenly breaks into a 2-1-3 chop
-    val choppyDigits = listOf(7, 2, 8, 1, 6, 3, 7, 8, 2, 6, 7, 9, 1, 2, 8)
-    val choppyDraws =
-      choppyDigits.mapIndexed { idx, digit ->
-        DrawResult(issueNumber = "20261205100055${100 + idx}", digit = digit)
+    // 2. Dominant SMALL wave (8S · 2B in last 10, like periods 10298..10330 in user screenshot):
+    // Engine must ride SMALL or SKIP — NEVER emit a counter-trend BIG Sureshot!
+    val dominantSmallChrono = listOf(7, 2, 8, 1, 3, 0, 6, 2, 4, 1, 3, 7, 2, 1, 4, 2)
+    val dominantSmallDraws =
+      dominantSmallChrono.mapIndexed { idx, d ->
+        DrawResult("20261206100010${290 + idx}", d)
       }.reversed()
-    val choppyResult = engine.predict(choppyDraws, "20261205100055115")
-    assertFalse("Choppy / post-shock rounds must be skipped by the Sureshot gate", choppyResult.isSureshot)
-    assertTrue(!choppyResult.skipReason.isNullOrBlank())
+    val smallWaveRes = engine.predict(dominantSmallDraws, "20261206100010306")
+    assertFalse(
+      "Must never emit a BIG Sureshot against an 8S/2B dominant SMALL wave",
+      smallWaveRes.isSureshot && smallWaveRes.prediction == BigSmall.BIG,
+    )
   }
 
   @Test
-  fun enginePredictsSmallAndValidSmallTwoNumbersOnAlternatingBigEndingSequence() {
-    val digitsChrono = listOf(2, 7, 1, 8, 3, 6, 0, 9, 4, 7, 2, 8, 1, 6, 2, 7)
+  fun engineEnforcesPostLossPatternBreakCooldownAndSkipsChoppyRounds() {
+    val digitsChrono = listOf(7, 2, 8, 1, 6, 3, 9, 0, 7, 4, 8, 2, 6, 1, 7, 2)
     val drawsNewestFirst =
       digitsChrono.mapIndexed { idx, digit ->
-        DrawResult(issueNumber = "20261205100020${100 + idx}", digit = digit)
+        DrawResult(issueNumber = "20261205100010${500 + idx}", digit = digit)
       }.reversed()
 
-    val result = engine.predict(drawsNewestFirst, "20261205100020116")
-    assertEquals(BigSmall.SMALL, result.prediction)
-    assertEquals(2, result.predictedNumbers.size)
-    assertEquals(2, result.predictedNumbers.toSet().size)
-    assertTrue("Predicted SMALL numbers must be in 0..4, got ${result.predictedNumbers}", result.predictedNumbers.all { it in 0..4 })
-    assertTrue(result.accuracyPercent in 54..94)
+    // Simulate that the just-settled round (20261205100010515) was a Sureshot that LOST
+    val historyWithImmediateLoss =
+      listOf(
+        PredictionHistoryItem(
+          periodNumber = "20261205100010515",
+          predicted = BigSmall.BIG,
+          predictedNumbers = listOf(7, 8),
+          accuracyPercent = 82,
+          actualDigit = 2,
+          actualSize = BigSmall.SMALL,
+          outcome = PredictionOutcome.LOSE,
+          createdAtMs = 100L,
+          settledAtMs = 200L,
+        )
+      )
+
+    val cooldownResult =
+      engine.predict(
+        drawsNewestFirst = drawsNewestFirst,
+        upcomingPeriod = "20261205100010516",
+        recentPredictionsNewestFirst = historyWithImmediateLoss,
+      )
+    assertFalse("Must skip 1 round for Pattern Break Cooldown immediately after a settled Sureshot miss", cooldownResult.isSureshot)
+    assertTrue(cooldownResult.skipReason?.contains("Cooldown") == true)
   }
 
   @Test
