@@ -72,10 +72,12 @@ import com.example.ui.theme.WinEmerald
 fun WinGoDashboardScreen(
   state: WinGoLiveState,
   hudOpacity: Float,
+  sureshotSoundEnabled: Boolean,
   hasOverlayPermission: Boolean,
   onGrantOverlayPermission: () -> Unit,
   onToggleOverlay: () -> Unit,
   onOpacityChange: (Float) -> Unit,
+  onToggleSureshotSound: (Boolean) -> Unit,
   onRefreshFeed: () -> Unit,
   onClearHistory: () -> Unit,
 ) {
@@ -116,9 +118,11 @@ fun WinGoDashboardScreen(
             hasOverlayPermission = hasOverlayPermission,
             isOverlayActive = state.isOverlayActive,
             hudOpacity = hudOpacity,
+            sureshotSoundEnabled = sureshotSoundEnabled,
             onGrantOverlayPermission = onGrantOverlayPermission,
             onToggleOverlay = onToggleOverlay,
             onOpacityChange = onOpacityChange,
+            onToggleSureshotSound = onToggleSureshotSound,
             onOpenPreview = { showHudPreviewDialog = true },
           )
         }

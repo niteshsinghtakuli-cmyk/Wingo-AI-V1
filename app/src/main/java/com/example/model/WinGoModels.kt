@@ -16,6 +16,19 @@ enum class BigSmall(val label: String, val shortCode: String) {
   }
 }
 
+enum class WinGoColor(val label: String) {
+  GREEN("GREEN"),
+  RED("RED");
+
+  companion object {
+    // In WinGo: 1, 3, 5, 7, 9 are Green (5 also Violet); 0, 2, 4, 6, 8 are Red (0 also Violet).
+    fun primaryFromDigit(digit: Int): WinGoColor =
+      if (digit % 2 == 1) GREEN else RED
+
+    fun hasViolet(digit: Int): Boolean = digit == 0 || digit == 5
+  }
+}
+
 enum class PredictionOutcome {
   PENDING,
   WIN,
@@ -28,6 +41,12 @@ data class DrawResult(
   val size: BigSmall = BigSmall.fromDigit(digit),
   val rawColor: String? = null,
 ) {
+  val primaryColor: WinGoColor
+    get() = WinGoColor.primaryFromDigit(digit)
+
+  val hasViolet: Boolean
+    get() = WinGoColor.hasViolet(digit)
+
   val shortPeriod: String
     get() = if (issueNumber.length > 5) issueNumber.takeLast(5) else issueNumber
 }
@@ -47,17 +66,18 @@ data class PatternInsight(
 )
 
 /**
- * Tracks 3-Step Paroli Compound Strategy where 3 consecutive wins in a row
- * count as 1 completed Paroli Cycle Win (1x -> 2x -> 4x compound).
+ * Tracks 3-Step Paroli Compound Strategy across Sureshot predictions only
+ * (Skips are never recorded and do not break or advance the Paroli chain).
  */
 data class ParoliCycleStats(
-  val currentStep: Int = 1, // 1, 2, or 3 (Step in current 3-win Paroli cycle)
-  val currentWinChain: Int = 0, // 0, 1, or 2 wins accumulated toward current 3-win target
-  val completedThreeWinCycles: Int = 0, // Count of full 3-wins-in-a-row cycles achieved
-  val totalCycleAttempts: Int = 0, // Completed 3-win cycles + broken attempts
+  val currentStep: Int = 1,
+  val currentWinChain: Int = 0,
+  val completedThreeWinCycles: Int = 0,
+  val totalCycleAttempts: Int = 0,
   val bestWinStreak: Int = 0,
   val currentLossStreak: Int = 0,
   val maxLossStreak: Int = 0,
+  val numberHitsCount: Int = 0,
   val stepLabelsByPeriod: Map<String, String> = emptyMap(),
   val cycleWinPeriods: Set<String> = emptySet(),
 ) {
@@ -93,11 +113,15 @@ data class ParoliCycleStats(
       var bestWinStreak = 0
       var runningLossStreak = 0
       var maxLossStreak = 0
+      var numberHits = 0
 
       val labels = HashMap<String, String>(settledChrono.size)
       val cycleWinners = HashSet<String>()
 
       for (item in settledChrono) {
+        if (item.isNumberHit) {
+          numberHits++
+        }
         val stepEnteringRound = chainWins + 1
         if (item.outcome == PredictionOutcome.WIN) {
           runningWinStreak++
@@ -109,7 +133,7 @@ data class ParoliCycleStats(
             completedCycles++
             labels[item.periodNumber] = "3/3 ★ CYCLE WIN"
             cycleWinners.add(item.periodNumber)
-            chainWins = 0 // Reset for next 3-win Paroli cycle
+            chainWins = 0
           } else {
             labels[item.periodNumber] = "STEP $stepEnteringRound/3 WIN"
           }
@@ -123,11 +147,10 @@ data class ParoliCycleStats(
         }
       }
 
-      // Label any pending round with the upcoming Paroli step
       val nextStep = (chainWins + 1).coerceIn(1, 3)
       for (item in history) {
         if (item.outcome == PredictionOutcome.PENDING) {
-          labels[item.periodNumber] = "STEP $nextStep/3 LIVE"
+          labels[item.periodNumber] = "STEP $nextStep/3 SURESHOT"
         }
       }
 
@@ -139,6 +162,7 @@ data class ParoliCycleStats(
         bestWinStreak = bestWinStreak,
         currentLossStreak = runningLossStreak,
         maxLossStreak = maxLossStreak,
+        numberHitsCount = numberHits,
         stepLabelsByPeriod = labels,
         cycleWinPeriods = cycleWinners,
       )
@@ -148,21 +172,33 @@ data class ParoliCycleStats(
 
 data class PredictionResult(
   val upcomingPeriod: String,
+  val isSureshot: Boolean = true,
+  val skipReason: String? = null,
   val prediction: BigSmall,
+  val predictedNumbers: List<Int> = emptyList(),
+  val predictedColor: WinGoColor = WinGoColor.GREEN,
   val accuracyPercent: Int,
+  val numberAccuracyPercent: Int = 68,
   val bigProbability: Double,
   val factors: List<FactorScore>,
   val regimeTag: String,
   val patternInsight: PatternInsight? = null,
   val paroliStep: Int = 1,
   val threeWinChainProbabilityPercent: Int = 55,
+  val mlGeneration: Int = 1,
   val sampleSize: Int,
   val generatedAtMs: Long,
-)
+) {
+  val formattedNumbers: String
+    get() =
+      if (predictedNumbers.isEmpty()) "--"
+      else predictedNumbers.joinToString(" · ") { "#$it" }
+}
 
 data class PredictionHistoryItem(
   val periodNumber: String,
   val predicted: BigSmall,
+  val predictedNumbers: List<Int> = emptyList(),
   val accuracyPercent: Int,
   val actualDigit: Int?,
   val actualSize: BigSmall?,
@@ -172,6 +208,14 @@ data class PredictionHistoryItem(
 ) {
   val shortPeriod: String
     get() = if (periodNumber.length > 5) periodNumber.takeLast(5) else periodNumber
+
+  val isNumberHit: Boolean
+    get() = actualDigit != null && predictedNumbers.contains(actualDigit)
+
+  val formattedNumbers: String
+    get() =
+      if (predictedNumbers.isEmpty()) "--"
+      else predictedNumbers.joinToString(", ") { "#$it" }
 }
 
 enum class SyncPhase {
@@ -192,6 +236,7 @@ data class WinGoLiveState(
   val serverClockOffsetMs: Long = 0L,
   val errorMessage: String? = null,
   val isOverlayActive: Boolean = false,
+  val sureshotSoundEnabled: Boolean = true,
 ) {
   val totalSettled: Int
     get() = predictionHistory.count { it.outcome == PredictionOutcome.WIN || it.outcome == PredictionOutcome.LOSE }

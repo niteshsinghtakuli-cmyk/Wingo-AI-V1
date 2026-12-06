@@ -1,6 +1,7 @@
 package com.example.data
 
 import com.example.data.local.DrawCacheEntity
+import com.example.data.local.HudPreferences
 import com.example.data.local.PredictionEntity
 import com.example.data.local.WinGoDao
 import com.example.data.network.WinGoApiService
@@ -8,10 +9,13 @@ import com.example.data.network.WinGoHistoryParser
 import com.example.domain.BigSmallPredictionEngine
 import com.example.model.BigSmall
 import com.example.model.DrawResult
+import com.example.model.ParoliCycleStats
 import com.example.model.PredictionOutcome
 import com.example.model.SyncPhase
 import com.example.model.WinGoLiveState
+import com.example.util.SureshotSoundPlayer
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -29,7 +33,9 @@ import kotlinx.coroutines.sync.withLock
 class WinGoSyncRepository(
   private val apiService: WinGoApiService,
   private val dao: WinGoDao,
+  private val hudPreferences: HudPreferences? = null,
   private val predictionEngine: BigSmallPredictionEngine = BigSmallPredictionEngine(),
+  private val soundPlayer: SureshotSoundPlayer = SureshotSoundPlayer(),
 ) {
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   private val fetchMutex = Mutex()
@@ -40,10 +46,12 @@ class WinGoSyncRepository(
 
   private var syncTickerJob: Job? = null
   private var lastKnownIssueNumber: String? = null
+  private var lastAlertedSureshotPeriod: String? = null
   private var lastSyncedMinuteSlot: Long = -1L
   private var lastFetchAttemptMs: Long = 0L
   private var consecutiveFailures: Int = 0
   private var serverClockOffsetMs: Long = 0L
+  @Volatile private var sureshotSoundEnabled: Boolean = true
 
   init {
     observeLocalStorage()
@@ -51,9 +59,21 @@ class WinGoSyncRepository(
 
   private fun observeLocalStorage() {
     scope.launch {
+      hudPreferences?.let { prefs ->
+        val (savedWeights, savedGen) = prefs.loadMlState(BigSmallPredictionEngine.ML_FEATURE_DIM)
+        predictionEngine.loadPersistedMlState(savedWeights, savedGen)
+      }
+    }
+    scope.launch {
+      hudPreferences?.sureshotSoundEnabled?.collect { enabled ->
+        sureshotSoundEnabled = enabled
+        _liveState.update { it.copy(sureshotSoundEnabled = enabled) }
+      }
+    }
+    scope.launch {
       dao.observePredictionHistory(limit = 60).collect { entities ->
         val items = entities.map { it.toDomain() }
-        val stats = com.example.model.ParoliCycleStats.fromHistoryNewestFirst(items)
+        val stats = ParoliCycleStats.fromHistoryNewestFirst(items)
         _liveState.update { it.copy(predictionHistory = items, paroliStats = stats) }
       }
     }
@@ -107,7 +127,6 @@ class WinGoSyncRepository(
     syncTickerJob?.cancel()
     syncTickerJob =
       scope.launch {
-        // Immediate initial fetch on start
         refreshNow(force = true)
 
         while (isActive) {
@@ -129,21 +148,18 @@ class WinGoSyncRepository(
           val elapsedSinceFetch = nowMs - lastFetchAttemptMs
 
           when {
-            // Round just rolled over -> poll rapidly right after :00 until the new issue arrives!
             awaitingNewMinuteDraw && secondInMinute >= 1 && elapsedSinceFetch >= 2_200L -> {
               _liveState.update {
                 if (it.syncPhase == SyncPhase.LIVE) it.copy(syncPhase = SyncPhase.SETTLING) else it
               }
               refreshNow(force = false)
             }
-            // Retry with gentle backoff when reconnecting
             consecutiveFailures > 0 -> {
               val backoffMs = (3_000L * (1 shl consecutiveFailures.coerceAtMost(2))).coerceAtMost(12_000L)
               if (elapsedSinceFetch >= backoffMs) {
                 refreshNow(force = false)
               }
             }
-            // Periodic sanity check mid-round in case initial cache was stale
             _liveState.value.currentPrediction == null && elapsedSinceFetch >= 4_000L -> {
               refreshNow(force = false)
             }
@@ -176,11 +192,9 @@ class WinGoSyncRepository(
           return
         }
 
-        // Synchronize local clock offset with server time for tight 1-minute rollover accuracy
         parsed.serverTimeMs?.let { srvMs ->
           val measuredOffset = srvMs - System.currentTimeMillis()
-          // Smoothly accept realistic offsets (within +/- 5 minutes) to prevent erratic jumps
-          if (kotlin.math.abs(measuredOffset) <= 300_000L) {
+          if (abs(measuredOffset) <= 300_000L) {
             serverClockOffsetMs = measuredOffset
           }
         }
@@ -198,7 +212,6 @@ class WinGoSyncRepository(
         )
         dao.pruneOldDraws()
 
-        // Pull full cached window (up to 200 recent draws) for deeper trend & Markov analysis
         val fullWindow =
           dao.getRecentDraws(limit = 200)
             .map { it.toDomain() }
@@ -209,16 +222,20 @@ class WinGoSyncRepository(
         val latestDraw = fullWindow.firstOrNull() ?: parsed.draws.first()
         val isNewIssue = lastKnownIssueNumber != latestDraw.issueNumber
 
-        // Settle any pending predictions whose period now appears in the draw history
+        // Settle any pending Sureshot predictions whose period now appears in the draw history
         settlePendingPredictions(fullWindow, fetchedAtMs)
+
+        // When a new draw closes, perform an online SGD update on the ML model and persist weights
+        if (isNewIssue && fullWindow.size >= 8) {
+          val (updatedWeights, newGen) = predictionEngine.updateOnlineMlFromSettledDraw(fullWindow)
+          hudPreferences?.saveMlState(updatedWeights, newGen)
+        }
 
         val upcomingPeriod = WinGoHistoryParser.nextIssueNumber(latestDraw.issueNumber)
         val updatedHistory =
           dao.getPredictionHistorySnapshot(limit = 60).map { it.toDomain() }
-        val currentParoliStats =
-          com.example.model.ParoliCycleStats.fromHistoryNewestFirst(updatedHistory)
 
-        // Keep prediction locked for the active period if already recorded in Room
+        // Check if this upcoming period was already recorded as a Sureshot earlier in this minute
         val existingForUpcoming = dao.getPredictionByPeriod(upcomingPeriod)
         val computedPrediction =
           predictionEngine.predict(
@@ -231,21 +248,40 @@ class WinGoSyncRepository(
         val activePrediction =
           if (existingForUpcoming != null) {
             val lockedSide = BigSmall.fromNameOrNull(existingForUpcoming.predicted) ?: computedPrediction.prediction
+            val lockedNumbers =
+              existingForUpcoming.predictedNumbersCsv
+                .split(",")
+                .mapNotNull { it.trim().toIntOrNull() }
+                .ifEmpty { computedPrediction.predictedNumbers }
             computedPrediction.copy(
+              isSureshot = true,
+              skipReason = null,
               prediction = lockedSide,
+              predictedNumbers = lockedNumbers,
               accuracyPercent = existingForUpcoming.accuracyPercent,
               generatedAtMs = existingForUpcoming.createdAtMs,
             )
-          } else {
+          } else if (computedPrediction.isSureshot) {
+            // SURESHOT ONLY: Record in history and trigger Sureshot sound chime once per period!
             dao.insertPredictionIfAbsent(
               PredictionEntity(
                 periodNumber = upcomingPeriod,
                 predicted = computedPrediction.prediction.name,
+                predictedNumbersCsv = computedPrediction.predictedNumbers.joinToString(","),
                 accuracyPercent = computedPrediction.accuracyPercent,
                 outcome = PredictionOutcome.PENDING.name,
                 createdAtMs = fetchedAtMs,
               )
             )
+            if (lastAlertedSureshotPeriod != upcomingPeriod) {
+              lastAlertedSureshotPeriod = upcomingPeriod
+              if (sureshotSoundEnabled) {
+                soundPlayer.playSureshotChime()
+              }
+            }
+            computedPrediction
+          } else {
+            // SKIP ROUND: Do NOT record in prediction_history and do NOT play chime!
             computedPrediction
           }
 
@@ -262,7 +298,7 @@ class WinGoSyncRepository(
         val refreshedHistory =
           dao.getPredictionHistorySnapshot(limit = 60).map { it.toDomain() }
         val finalParoliStats =
-          com.example.model.ParoliCycleStats.fromHistoryNewestFirst(refreshedHistory)
+          ParoliCycleStats.fromHistoryNewestFirst(refreshedHistory)
 
         _liveState.update { state ->
           state.copy(
@@ -303,7 +339,6 @@ class WinGoSyncRepository(
 
   private suspend fun handleFetchError(message: String) {
     consecutiveFailures++
-    // If we have locally cached draws and no current prediction yet, compute from cache
     if (_liveState.value.currentPrediction == null) {
       val cached =
         dao.getRecentDraws(limit = 200)

@@ -102,12 +102,16 @@ class OverlayHudService : Service() {
         val shortPeriod =
           if (pred.upcomingPeriod.length > 5) pred.upcomingPeriod.takeLast(5) else pred.upcomingPeriod
         val summary =
-          getString(
-            R.string.notif_text_format,
-            "…$shortPeriod",
-            pred.prediction.label,
-            pred.accuracyPercent,
-          )
+          if (pred.isSureshot) {
+            getString(
+              R.string.notif_text_format,
+              "…$shortPeriod",
+              "${pred.prediction.label} [${pred.formattedNumbers}]",
+              pred.accuracyPercent,
+            )
+          } else {
+            getString(R.string.notif_text_skip_format, "…$shortPeriod")
+          }
         if (summary != lastSummary) {
           lastSummary = summary
           val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager

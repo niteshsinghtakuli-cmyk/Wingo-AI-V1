@@ -11,6 +11,7 @@ import com.example.model.PredictionOutcome
 data class PredictionEntity(
   @PrimaryKey val periodNumber: String,
   val predicted: String,
+  val predictedNumbersCsv: String = "",
   val accuracyPercent: Int,
   val actualDigit: Int? = null,
   val actualSize: String? = null,
@@ -18,10 +19,16 @@ data class PredictionEntity(
   val createdAtMs: Long,
   val settledAtMs: Long? = null,
 ) {
-  fun toDomain(): PredictionHistoryItem =
-    PredictionHistoryItem(
+  fun toDomain(): PredictionHistoryItem {
+    val parsedNumbers =
+      predictedNumbersCsv
+        .split(",")
+        .mapNotNull { it.trim().toIntOrNull() }
+        .filter { it in 0..9 }
+    return PredictionHistoryItem(
       periodNumber = periodNumber,
       predicted = BigSmall.fromNameOrNull(predicted) ?: BigSmall.BIG,
+      predictedNumbers = parsedNumbers,
       accuracyPercent = accuracyPercent,
       actualDigit = actualDigit,
       actualSize = BigSmall.fromNameOrNull(actualSize),
@@ -29,6 +36,7 @@ data class PredictionEntity(
       createdAtMs = createdAtMs,
       settledAtMs = settledAtMs,
     )
+  }
 }
 
 @Entity(tableName = "draw_cache")

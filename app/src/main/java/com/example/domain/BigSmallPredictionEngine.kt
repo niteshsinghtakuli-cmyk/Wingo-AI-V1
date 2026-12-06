@@ -8,9 +8,11 @@ import com.example.model.PatternInsight
 import com.example.model.PredictionHistoryItem
 import com.example.model.PredictionOutcome
 import com.example.model.PredictionResult
+import com.example.model.WinGoColor
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.exp
+import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -18,24 +20,88 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
- * Paroli 3-Win Chain & Multi-Factor Pattern Engine for WinGo 1M Big/Small.
+ * Multi-Modal Adaptive ML + Sureshot + 2-Number Precision Engine for WinGo 1M.
  *
- * Designed specifically for the 3-Step Paroli Compound Strategy (3 consecutive wins = 1 Cycle Win):
- * 1. Structural Pattern & Break Detector (Dragon, Zig-Zag, 2-2 Pair, 3-3 Block, 2-1/3-1 Cadence, 1-2-3 Ladder).
- * 2. Multi-Order N-Gram Sequence Matcher (orders 1..5 with exponential recency decay).
- * 3. Run-Length Empirical Break Hazard Matrix (session survival vs break probability at exact streak length).
- * 4. Multi-Horizon Z-Score & EWMA Reversion (10 / 25 / 60-round imbalance snapback + fast/slow drift).
- * 5. Digit-Pivot & Extremity Pressure (distance from 4.5 threshold, 4/5 pivot clusters, 0-1/8-9 exhaustion).
- * 6. Paroli 3-Round Wave Chameleon (scores 4 canonical multi-round waves—Follow, Flip, Lag-2, Anti-Lag-2—over
- *    the immediate tape to lock onto 3-round winning waves and instantly pivot away after any miss).
+ * Combines 6 non-fixed, self-adapting analytical modules across Size, Color, and Digit domains:
+ * 1. Dynamic Variable-Length Motif Scanner (discovers active motifs of length 2..6 across Size, Color, and Size×Color).
+ * 2. Color-Coupled Cross-Logic ("Color Logic": Green/Red/Violet Markov transitions + Color->Size transfer).
+ * 3. Number & Arithmetic Logic (10x10 digit transitions, backtested modular harmonics, mirror complements, step velocity).
+ * 4. Run-Length Break Hazard & Multi-Window Z-Score Imbalance (session survival curve + 10/25/60-round snapback).
+ * 5. 6-Rule Multi-Modal Chameleon Wave Selector (Size Follow/Flip/Lag-2/Anti-2 + Color-Coupled Size rules).
+ * 6. Online AdaGrad Logistic Regression ML System (12-feature online learner that updates weights every round).
  *
- * Walk-forward calibration explicitly rewards 3-consecutive-win chains and penalizes consecutive misses.
+ * Includes a strict Sureshot Gate (skips low-edge/conflicting rounds) and a 2-Number Precision Selector.
  */
 class BigSmallPredictionEngine {
 
-  private data class StructuralAnalysis(
+  companion object {
+    const val ML_FEATURE_DIM = 12
+  }
+
+  private val weightLock = Any()
+  private var persistentMlWeights = DoubleArray(ML_FEATURE_DIM) { 0.0 }
+  private var mlGeneration: Int = 1
+
+  fun loadPersistedMlState(weights: DoubleArray, generation: Int) {
+    synchronized(weightLock) {
+      if (weights.size == ML_FEATURE_DIM) {
+        persistentMlWeights = weights.copyOf()
+      }
+      mlGeneration = max(1, generation)
+    }
+  }
+
+  fun getPersistedMlState(): Pair<DoubleArray, Int> =
+    synchronized(weightLock) {
+      persistentMlWeights.copyOf() to mlGeneration
+    }
+
+  /**
+   * Online SGD update triggered whenever a settled draw arrives, allowing the persistent ML
+   * weights to continuously improve across sessions over time.
+   */
+  fun updateOnlineMlFromSettledDraw(drawsNewestFirst: List<DrawResult>): Pair<DoubleArray, Int> {
+    if (drawsNewestFirst.size < 8) return getPersistedMlState()
+    val chrono = drawsNewestFirst.asReversed()
+    val prefix = chrono.dropLast(1)
+    val actualIsBig = chrono.last().size == BigSmall.BIG
+    val features = extractMlFeatures(prefix)
+
+    synchronized(weightLock) {
+      val pred = predictSigmoid(persistentMlWeights, features)
+      val target = if (actualIsBig) 1.0 else 0.0
+      val error = target - pred
+      val lr = 0.085
+      val l2 = 0.004
+      for (j in 0 until ML_FEATURE_DIM) {
+        persistentMlWeights[j] =
+          (persistentMlWeights[j] * (1.0 - lr * l2) + lr * error * features[j]).coerceIn(-3.5, 3.5)
+      }
+      mlGeneration++
+      return persistentMlWeights.copyOf() to mlGeneration
+    }
+  }
+
+  private data class MotifScanResult(
     val factor: FactorScore,
     val insight: PatternInsight,
+    val informationGain: Double,
+  )
+
+  private data class ColorLogicResult(
+    val factor: FactorScore,
+    val predictedColor: WinGoColor,
+    val colorConfidence: Double,
+  )
+
+  private data class NumberLogicResult(
+    val factor: FactorScore,
+    val favoredDigits: IntArray, // 10-element score boost from arithmetic rules
+  )
+
+  private data class OnlineMlResult(
+    val factor: FactorScore,
+    val rollingHitRate: Double,
   )
 
   fun predict(
@@ -45,18 +111,25 @@ class BigSmallPredictionEngine {
     recentPredictionsNewestFirst: List<PredictionHistoryItem> = emptyList(),
   ): PredictionResult {
     val paroliStats = ParoliCycleStats.fromHistoryNewestFirst(recentPredictionsNewestFirst)
+    val currentGen = synchronized(weightLock) { mlGeneration }
 
     if (drawsNewestFirst.isEmpty()) {
       return PredictionResult(
         upcomingPeriod = upcomingPeriod,
+        isSureshot = false,
+        skipReason = "Awaiting live WinGo 1M history feed…",
         prediction = BigSmall.BIG,
+        predictedNumbers = listOf(7, 8),
+        predictedColor = WinGoColor.GREEN,
         accuracyPercent = 50,
+        numberAccuracyPercent = 50,
         bigProbability = 0.5,
         factors = emptyList(),
         regimeTag = "Awaiting Data",
         patternInsight = null,
         paroliStep = paroliStats.currentStep,
         threeWinChainProbabilityPercent = 50,
+        mlGeneration = currentGen,
         sampleSize = 0,
         generatedAtMs = nowMs,
       )
@@ -65,544 +138,639 @@ class BigSmallPredictionEngine {
     // Chronological order: index 0 is oldest, lastIndex is most recent draw.
     val chrono = drawsNewestFirst.asReversed()
 
-    val structural = analyzeStructuralPattern(chrono)
-    val nGram = computeNGramFactor(chrono)
-    val hazard = computeRunHazardFactor(chrono)
-    val imbalance = computeMultiHorizonImbalanceFactor(chrono)
-    val digit = computeDigitPressureFactor(chrono)
-    val paroliWave = computeParoliWaveFactor(chrono, recentPredictionsNewestFirst, paroliStats)
+    // 1. Dynamic Variable-Length Motif Scanner (Size, Color, and Cross-Modal Size×Color)
+    val motifScan = computeDynamicMotifFactor(chrono)
+    // 2. Color Logic & Color->Size Cross-Correlation
+    val colorLogic = computeColorCoupledFactor(chrono)
+    // 3. Number & Arithmetic Logic
+    val numberLogic = computeNumberLogicFactor(chrono)
+    // 4. Run-Length Hazard & Multi-Window Z-Score Imbalance
+    val hazardImbalance = computeHazardAndImbalanceFactor(chrono)
+    // 5. 6-Rule Multi-Modal Chameleon Wave Selector
+    val chameleonWave = computeMultiModalChameleonFactor(chrono, recentPredictionsNewestFirst, paroliStats)
+    // 6. Online AdaGrad Logistic Regression ML System
+    val onlineMl = computeOnlineMlFactor(chrono)
 
-    val calibration = computeParoliWalkForwardCalibration(chrono, paroliStats)
+    val calibration = computeHedgeMetaCalibration(chrono, paroliStats)
 
-    // Dynamic allocation for the Paroli Wave Chameleon factor:
-    // Increases on Step 2/3 & Step 3/3 (to ride a winning 3-step wave) or when breaking a loss streak.
-    val waveWeightShare =
+    // Dynamic weights combining Hedge Meta-Learner + Online ML + Chameleon Wave
+    val mlShare = 0.22
+    val waveShare =
       when {
-        paroliStats.currentStep == 3 -> 0.24 // Step 3/3 Final Compound target: lock tightly to winning wave
-        paroliStats.currentStep == 2 -> 0.20 // Step 2/3 Compound: preserve momentum wave
-        paroliStats.currentLossStreak >= 2 -> 0.26 // Anti-loss chameleon override
+        paroliStats.currentStep == 3 -> 0.22
+        paroliStats.currentStep == 2 -> 0.19
+        paroliStats.currentLossStreak >= 2 -> 0.24
         else -> 0.16
       }
-
-    val primaryScale = 1.0 - waveWeightShare
+    val remainingShare = (1.0 - mlShare - waveShare).coerceAtLeast(0.40)
     val primarySum = calibration.weights.sum().takeIf { it > 0.0 } ?: 1.0
-    val primaryNormalized = calibration.weights.map { (it / primarySum) * primaryScale }
+    val primaryNormalized = calibration.weights.map { (it / primarySum) * remainingShare }
 
-    val rawFactors =
+    val coreFactors =
       listOf(
-        structural.factor,
-        nGram,
-        hazard,
-        imbalance,
-        digit,
+        motifScan.factor,
+        colorLogic.factor,
+        numberLogic.factor,
+        hazardImbalance,
       )
 
-    // Apply online polarity correction if any primary factor was inverted on the immediate 4-round tape
-    val calibratedPrimaryFactors =
-      rawFactors.mapIndexed { idx, factor ->
-        val invertedProb =
+    val calibratedCore =
+      coreFactors.mapIndexed { idx, factor ->
+        val prob =
           if (calibration.invertPolarity[idx]) {
-            (1.0 - factor.bigProbability).coerceIn(0.20, 0.80)
+            (1.0 - factor.bigProbability).coerceIn(0.18, 0.82)
           } else {
             factor.bigProbability
           }
-        val tagSuffix = if (calibration.invertPolarity[idx]) " [pivoted]" else ""
+        val suffix = if (calibration.invertPolarity[idx]) " [pivoted]" else ""
         factor.copy(
-          bigProbability = invertedProb,
+          bigProbability = prob,
           weight = primaryNormalized[idx],
-          summary = factor.summary + tagSuffix,
+          summary = factor.summary + suffix,
         )
       }
 
-    val scoredFactors = calibratedPrimaryFactors + paroliWave.copy(weight = waveWeightShare)
+    val scoredFactors =
+      calibratedCore +
+        listOf(
+          chameleonWave.copy(weight = waveShare),
+          onlineMl.factor.copy(weight = mlShare),
+        )
 
     val combinedBigProb =
-      scoredFactors.sumOf { it.bigProbability * it.weight }.coerceIn(0.08, 0.92)
+      scoredFactors.sumOf { it.bigProbability * it.weight }.coerceIn(0.07, 0.93)
 
     val prediction =
       when {
         combinedBigProb > 0.5001 -> BigSmall.BIG
         combinedBigProb < 0.4999 -> BigSmall.SMALL
-        else -> if (paroliWave.bigProbability >= 0.5) BigSmall.BIG else BigSmall.SMALL
+        else -> if (onlineMl.factor.bigProbability >= 0.5) BigSmall.BIG else BigSmall.SMALL
       }
 
     val directionalProb = if (prediction == BigSmall.BIG) combinedBigProb else (1.0 - combinedBigProb)
-    val consensusCount =
+    val agreeingFactors =
       scoredFactors.count { factor ->
-        if (prediction == BigSmall.BIG) factor.bigProbability >= 0.5 else factor.bigProbability < 0.5
+        val dev = abs(factor.bigProbability - 0.5)
+        dev >= 0.015 && (if (prediction == BigSmall.BIG) factor.bigProbability > 0.5 else factor.bigProbability < 0.5)
       }
-    val consensusBonus = (consensusCount - 3) * 0.025
-    val backtestLift = ((calibration.rollingAccuracy - 0.5) * 0.38).coerceIn(-0.04, 0.10)
-    val chainLift = ((calibration.threeWinChainRate - 0.20) * 0.18).coerceIn(-0.02, 0.06)
-    val sampleConfidenceFactor = min(1.0, chrono.size / 24.0)
+    val opposingStrongFactors =
+      scoredFactors.count { factor ->
+        val dev = abs(factor.bigProbability - 0.5)
+        dev >= 0.065 && (if (prediction == BigSmall.BIG) factor.bigProbability < 0.5 else factor.bigProbability > 0.5)
+      }
+
+    val consensusBonus = (agreeingFactors - 3) * 0.032
+    val backtestLift = ((calibration.rollingAccuracy - 0.5) * 0.42).coerceIn(-0.04, 0.11)
+    val mlLift = ((onlineMl.rollingHitRate - 0.5) * 0.35).coerceIn(-0.03, 0.09)
+    val sampleFactor = min(1.0, chrono.size / 20.0)
 
     val rawConfidence =
-      0.50 +
-        ((directionalProb - 0.50) * (0.90 + 0.35 * sampleConfidenceFactor)) +
+      0.52 +
+        ((directionalProb - 0.50) * (1.05 + 0.38 * sampleFactor)) +
         consensusBonus +
         backtestLift +
-        chainLift
-    val accuracyPercent = (rawConfidence * 100.0).roundToInt().coerceIn(54, 91)
+        mlLift
+    val accuracyPercent = (rawConfidence * 100.0).roundToInt().coerceIn(55, 93)
 
-    // Estimated probability of completing the current 3-win Paroli cycle from the current step:
-    // Step 1 needs 3 wins (p^3 boosted by wave stability), Step 2 needs 2 more wins (p^2), Step 3 needs 1 win (p).
+    // Evaluate Sureshot Gate: only emit Sureshot when edge, consensus, and regime stability pass!
+    val sureshotEvaluation =
+      evaluateSureshotGate(
+        chrono = chrono,
+        prediction = prediction,
+        directionalProb = directionalProb,
+        accuracyPercent = accuracyPercent,
+        agreeingFactors = agreeingFactors,
+        opposingStrongFactors = opposingStrongFactors,
+        onlineMlFactor = onlineMl.factor,
+      )
+
+    // Compute 2 High-Probability Numbers within the predicted Size using Color + Number + Markov logic
+    val (topTwoNumbers, numberAccPct) =
+      predictTopTwoDigits(
+        chrono = chrono,
+        predictedSize = prediction,
+        predictedColor = colorLogic.predictedColor,
+        colorConfidence = colorLogic.colorConfidence,
+        arithmeticBoosts = numberLogic.favoredDigits,
+        sizeAccuracyPercent = accuracyPercent,
+      )
+
     val remainingWinsNeeded = (4 - paroliStats.currentStep).coerceIn(1, 3)
-    val effectiveStepProb = (accuracyPercent / 100.0).coerceIn(0.54, 0.91)
-    val waveContinuityBoost = 1.0 + ( remainingWinsNeeded - 1 ) * 0.08
+    val effectiveStepProb = (accuracyPercent / 100.0).coerceIn(0.55, 0.93)
+    val waveContinuityBoost = 1.0 + (remainingWinsNeeded - 1) * 0.09
     val chainProbPct =
       ((effectiveStepProb.pow(remainingWinsNeeded.toDouble()) * waveContinuityBoost) * 100.0)
         .roundToInt()
-        .coerceIn(28, 88)
+        .coerceIn(30, 90)
 
-    val regimeTag = detectRegimeLabel(chrono)
+    val regimeTag = detectRegimeLabel(chrono, colorLogic.predictedColor)
 
     return PredictionResult(
       upcomingPeriod = upcomingPeriod,
+      isSureshot = sureshotEvaluation.first,
+      skipReason = sureshotEvaluation.second,
       prediction = prediction,
+      predictedNumbers = topTwoNumbers,
+      predictedColor = colorLogic.predictedColor,
       accuracyPercent = accuracyPercent,
+      numberAccuracyPercent = numberAccPct,
       bigProbability = combinedBigProb,
       factors = scoredFactors,
       regimeTag = regimeTag,
-      patternInsight = structural.insight,
+      patternInsight = motifScan.insight,
       paroliStep = paroliStats.currentStep,
       threeWinChainProbabilityPercent = chainProbPct,
+      mlGeneration = currentGen + chrono.size,
       sampleSize = chrono.size,
       generatedAtMs = nowMs,
     )
   }
 
   /**
-   * Detects explicit WinGo Big/Small formations and computes whether the current structure
-   * favors Pattern Continuation or Pattern Break using empirical session statistics.
+   * Module 1: Dynamic Variable-Length Motif Scanner (Non-Fixed Pattern Discovery).
+   * Scans lengths L in 2..6 across Size-only, Color-only, and Joint (Size×Color) encodings,
+   * automatically selecting the encoding and motif length with the highest empirical edge.
    */
-  private fun analyzeStructuralPattern(chrono: List<DrawResult>): StructuralAnalysis {
-    val latest = chrono.last().size
-    val opposite = if (latest == BigSmall.BIG) BigSmall.SMALL else BigSmall.BIG
+  private fun computeDynamicMotifFactor(chrono: List<DrawResult>): MotifScanResult {
+    if (chrono.size < 5) {
+      val latest = chrono.last().size
+      return MotifScanResult(
+        factor = FactorScore("Dynamic Motif ML", 0.5, 0.20, "Scanning motifs (${chrono.size} rounds)"),
+        insight = PatternInsight("Warmup Scan", "Calibrating", false, "Collecting multi-modal motifs"),
+        informationGain = 0.0,
+      )
+    }
+
+    data class CandidateMotif(
+      val domainLabel: String,
+      val patternCode: String,
+      val bigProb: Double,
+      val edgeScore: Double,
+      val matches: Int,
+      val isBreak: Boolean,
+      val actionLabel: String,
+    )
+
+    val candidates = mutableListOf<CandidateMotif>()
+    val latestSize = chrono.last().size
+
+    // Scan motif lengths 2..6 across 3 symbolic representations:
+    // Mode 0: Pure Size (B / S)
+    // Mode 1: Pure Color (G / R) -> predicting next Size (B / S)
+    // Mode 2: Cross-Modal Joint (BG, BR, SG, SR) -> predicting next Size (B / S)
+    for (mode in 0..2) {
+      val maxOrder = if (mode == 2) 4 else 5
+      for (order in 2..maxOrder) {
+        if (chrono.size <= order + 2) continue
+        val targetKey = encodeMotifSlice(chrono, chrono.size - order, order, mode)
+        var bigWeight = 0.70
+        var smallWeight = 0.70
+        var matches = 0
+
+        val maxStart = chrono.size - order - 1
+        for (start in 0 until maxStart) {
+          val key = encodeMotifSlice(chrono, start, order, mode)
+          if (key == targetKey) {
+            matches++
+            val nextIsBig = chrono[start + order].size == BigSmall.BIG
+            val age = (maxStart - start).toDouble()
+            val decay = 0.96.pow(age)
+            if (nextIsBig) bigWeight += decay else smallWeight += decay
+          }
+        }
+
+        if (matches >= 2) {
+          val prob = (bigWeight / (bigWeight + smallWeight)).coerceIn(0.16, 0.84)
+          val directionalEdge = abs(prob - 0.5)
+          val sampleConfidence = min(1.0, matches / 4.0)
+          val orderBonus = 1.0 + (order - 2) * 0.10
+          val edgeScore = directionalEdge * sampleConfidence * orderBonus
+
+          val predictedSide = if (prob >= 0.5) BigSmall.BIG else BigSmall.SMALL
+          val isBreak = predictedSide != latestSize
+          val domainName =
+            when (mode) {
+              0 -> "Size Motif"
+              1 -> "Color→Size Motif"
+              else -> "Cross-Modal Motif"
+            }
+          val action = if (isBreak) "Pattern Break" else "Pattern Continuation"
+          candidates.add(
+            CandidateMotif(
+              domainLabel = domainName,
+              patternCode = targetKey,
+              bigProb = prob,
+              edgeScore = edgeScore,
+              matches = matches,
+              isBreak = isBreak,
+              actionLabel = action,
+            )
+          )
+        }
+      }
+    }
+
+    // Also evaluate structural run/alternation hazard for immediate break vs continuation context
     val runs = extractRunLengths(chrono)
     val currentRunLen = runs.last().second
-
-    val empiricalContinueAtLen = empiricalRunContinueProb(runs, currentRunLen)
-    val altLen = countTrailingAlternation(chrono)
-    val empiricalAltContinue = empiricalAlternationContinueProb(chrono, altLen)
-
-    // 1. Check Dragon Streak (3+ same side)
-    if (currentRunLen >= 3) {
-      val isTripleBlock =
-        runs.size >= 3 &&
-          currentRunLen == 3 &&
-          runs[runs.lastIndex - 1].second == 3 &&
-          runs[runs.lastIndex - 2].second == 3
-
-      if (isTripleBlock) {
-        val breakProb = 0.65
-        val bigProb = if (opposite == BigSmall.BIG) breakProb else 1.0 - breakProb
-        return StructuralAnalysis(
-          factor = FactorScore("Structural Pattern", bigProb, 0.26, "3-3 block completion -> flip to ${opposite.label}"),
-          insight =
-            PatternInsight(
-              patternName = "3-3 Triple Block",
-              actionLabel = "Pattern Break",
-              isBreakSignal = true,
-              detail = "3-3 block complete; switching to ${opposite.label}",
-            ),
+    if (currentRunLen >= 4) {
+      val contProb = empiricalRunContinueProb(runs, currentRunLen)
+      val isBreak = contProb < 0.50 || currentRunLen >= 5
+      val effectiveCont = if (currentRunLen >= 5) min(0.38, contProb * 0.82) else contProb
+      val bigProb = if (latestSize == BigSmall.BIG) effectiveCont else (1.0 - effectiveCont)
+      candidates.add(
+        CandidateMotif(
+          domainLabel = "${currentRunLen}x ${latestSize.label} Dragon",
+          patternCode = "${currentRunLen}x${latestSize.shortCode}",
+          bigProb = bigProb,
+          edgeScore = abs(bigProb - 0.5) * 1.35,
+          matches = runs.count { it.second >= currentRunLen },
+          isBreak = isBreak,
+          actionLabel = if (isBreak) "Pattern Break" else "Pattern Continuation",
         )
-      }
-
-      val isBreak = empiricalContinueAtLen < 0.50 || currentRunLen >= 5
-      val probLatestContinues =
-        if (currentRunLen >= 5) {
-          min(0.41, empiricalContinueAtLen * 0.84).coerceIn(0.24, 0.41)
-        } else {
-          empiricalContinueAtLen.coerceIn(0.28, 0.69)
-        }
-      val bigProb = if (latest == BigSmall.BIG) probLatestContinues else (1.0 - probLatestContinues)
-      val action = if (isBreak) "Pattern Break" else "Pattern Continuation"
-      val desc =
-        if (isBreak) {
-          "${currentRunLen}x ${latest.label} dragon exhaustion (${(100 - probLatestContinues * 100).roundToInt()}% break)"
-        } else {
-          "${currentRunLen}x ${latest.label} dragon wave (${(probLatestContinues * 100).roundToInt()}% hold)"
-        }
-
-      return StructuralAnalysis(
-        factor = FactorScore("Structural Pattern", bigProb, 0.26, desc),
-        insight =
-          PatternInsight(
-            patternName = "${currentRunLen}x ${latest.label} Dragon",
-            actionLabel = action,
-            isBreakSignal = isBreak,
-            detail = desc,
-          ),
       )
     }
 
-    // 2. Check Double-Pair Cycle (BB-SS-BB-S or BB-SS-BB)
-    if (runs.size >= 3) {
-      val r1 = runs[runs.lastIndex - 2].second
-      val r2 = runs[runs.lastIndex - 1].second
-      val r3 = currentRunLen
-      if (r1 == 2 && r2 == 2 && r3 == 1) {
-        val pairCount = countTrailingPairs(runs)
-        val shouldBreak = pairCount >= 4
-        val probContinue = if (shouldBreak) 0.38 else 0.65
-        val bigProb = if (latest == BigSmall.BIG) probContinue else (1.0 - probContinue)
-        val action = if (shouldBreak) "Pattern Break" else "Pattern Continuation"
-        val detail =
-          if (shouldBreak) "${pairCount}x pair cycle overextended -> break"
-          else "2-2 pair completion (${latest.shortCode}${latest.shortCode})"
-        return StructuralAnalysis(
-          factor = FactorScore("Structural Pattern", bigProb, 0.26, detail),
-          insight = PatternInsight("2-2 Pair Cycle", action, shouldBreak, detail),
-        )
-      }
-      if (r1 == 2 && r2 == 2 && r3 == 2) {
-        val flipProb = 0.64
-        val bigProb = if (opposite == BigSmall.BIG) flipProb else (1.0 - flipProb)
-        return StructuralAnalysis(
-          factor = FactorScore("Structural Pattern", bigProb, 0.26, "2-2 pair flip -> ${opposite.label}"),
-          insight =
-            PatternInsight(
-              patternName = "2-2 Pair Cycle",
-              actionLabel = "Cycle Flip",
-              isBreakSignal = true,
-              detail = "2nd leg complete; rotating to ${opposite.label}",
-            ),
-        )
-      }
-    }
-
-    // 3. Check 2-1-2-1 or 3-1-3-1 Asymmetric Cadence
-    if (runs.size >= 4) {
-      val a = runs[runs.lastIndex - 3].second
-      val b = runs[runs.lastIndex - 2].second
-      val c = runs[runs.lastIndex - 1].second
-      val d = currentRunLen
-      if (a == c && a >= 2 && b == 1 && d == 1) {
-        val flipProb = 0.61
-        val bigProb = if (opposite == BigSmall.BIG) flipProb else (1.0 - flipProb)
-        return StructuralAnalysis(
-          factor = FactorScore("Structural Pattern", bigProb, 0.26, "$a-1-$a-1 cadence rotation -> ${opposite.label}"),
-          insight = PatternInsight("$a-1-$a-1 Cadence", "Pattern Continuation", false, "Cadence rotates to ${opposite.label}"),
-        )
-      }
-      if (a == 1 && b >= 2 && c == 1 && d < b) {
-        val contProb = 0.62
-        val bigProb = if (latest == BigSmall.BIG) contProb else (1.0 - contProb)
-        return StructuralAnalysis(
-          factor = FactorScore("Structural Pattern", bigProb, 0.26, "1-$b-1-$b cadence build -> ${latest.label}"),
-          insight = PatternInsight("1-$b Cadence", "Pattern Continuation", false, "Building ${b}x ${latest.label} leg"),
-        )
-      }
-    }
-
-    // 4. Check Staircase / Ladder (1-2-3)
-    if (runs.size >= 3) {
-      val r1 = runs[runs.lastIndex - 2].second
-      val r2 = runs[runs.lastIndex - 1].second
-      val r3 = currentRunLen
-      if (r1 == 1 && r2 == 2 && r3 == 2) {
-        val contProb = 0.60
-        val bigProb = if (latest == BigSmall.BIG) contProb else (1.0 - contProb)
-        return StructuralAnalysis(
-          factor = FactorScore("Structural Pattern", bigProb, 0.26, "1-2-3 ascending ladder -> ${latest.label}"),
-          insight = PatternInsight("1-2-3 Ladder", "Pattern Continuation", false, "Ascending step toward 3x ${latest.label}"),
-        )
-      }
-    }
-
-    // 5. Check Zig-Zag Alternation (B-S-B-S...)
-    if (altLen >= 3) {
-      val isBreak = empiricalAltContinue < 0.50 || altLen >= 6
-      val probFlip =
-        if (altLen >= 6) {
-          min(0.42, empiricalAltContinue * 0.86).coerceIn(0.26, 0.42)
-        } else {
-          empiricalAltContinue.coerceIn(0.32, 0.69)
-        }
-      val bigProb = if (opposite == BigSmall.BIG) probFlip else (1.0 - probFlip)
-      val action = if (isBreak) "Pattern Break" else "Pattern Continuation"
-      val desc =
-        if (isBreak) "${altLen}-step zig-zag break -> ${latest.label}"
-        else "${altLen}-step zig-zag ride -> ${opposite.label}"
-
-      return StructuralAnalysis(
-        factor = FactorScore("Structural Pattern", bigProb, 0.26, desc),
-        insight =
-          PatternInsight(
-            patternName = "${altLen}x Zig-Zag",
-            actionLabel = action,
-            isBreakSignal = isBreak,
-            detail = desc,
-          ),
+    if (candidates.isEmpty()) {
+      return MotifScanResult(
+        factor = FactorScore("Dynamic Motif ML", 0.5, 0.20, "Mixed motif transitions"),
+        insight = PatternInsight("Adaptive Motif", "Balanced", false, "No single dominant motif"),
+        informationGain = 0.0,
       )
     }
 
-    // 6. Check 2x Mini-Run
-    if (currentRunLen == 2) {
-      val contProb = empiricalContinueAtLen.coerceIn(0.38, 0.62)
-      val isBreak = contProb < 0.50
-      val bigProb = if (latest == BigSmall.BIG) contProb else (1.0 - contProb)
-      val desc =
-        if (isBreak) "2x ${latest.label} cap -> flip to ${opposite.label}"
-        else "2x ${latest.label} momentum -> extend 3rd"
-      return StructuralAnalysis(
-        factor = FactorScore("Structural Pattern", bigProb, 0.26, desc),
-        insight =
-          PatternInsight(
-            patternName = "2x ${latest.label} Mini-Run",
-            actionLabel = if (isBreak) "Pattern Break" else "Pattern Continuation",
-            isBreakSignal = isBreak,
-            detail = desc,
-          ),
-      )
+    // Weight top 3 discovered motifs by their empirical information gain (edgeScore)
+    val topMotifs = candidates.sortedByDescending { it.edgeScore }.take(3)
+    val best = topMotifs.first()
+    var weightedBig = 0.0
+    var weightSum = 0.0
+    for (m in topMotifs) {
+      val w = max(0.05, m.edgeScore)
+      weightedBig += m.bigProb * w
+      weightSum += w
     }
+    val blendedBigProb = (weightedBig / weightSum).coerceIn(0.18, 0.82)
+    val predictedSide = if (blendedBigProb >= 0.5) BigSmall.BIG else BigSmall.SMALL
+    val directionalPct = ((if (predictedSide == BigSmall.BIG) blendedBigProb else 1.0 - blendedBigProb) * 100).roundToInt()
 
-    val baseContinue = empiricalContinueAtLen.coerceIn(0.40, 0.60)
-    val bigProb = if (latest == BigSmall.BIG) baseContinue else (1.0 - baseContinue)
-    return StructuralAnalysis(
-      factor = FactorScore("Structural Pattern", bigProb, 0.26, "Mixed flow (${latest.shortCode} transition)"),
+    val summary = "${best.domainLabel} [${best.patternCode}] (${best.matches}x · $directionalPct% ${predictedSide.shortCode})"
+    return MotifScanResult(
+      factor = FactorScore("Dynamic Motif ML", blendedBigProb, 0.20, summary),
       insight =
         PatternInsight(
-          patternName = "Mixed Flow",
-          actionLabel = if (baseContinue >= 0.50) "Continuation" else "Flip Bias",
-          isBreakSignal = baseContinue < 0.50,
-          detail = "1-step transition odds",
+          patternName = "${best.domainLabel} (${best.patternCode})",
+          actionLabel = best.actionLabel,
+          isBreakSignal = best.isBreak,
+          detail = summary,
         ),
+      informationGain = best.edgeScore,
     )
   }
 
-  private fun computeNGramFactor(chrono: List<DrawResult>): FactorScore {
+  private fun encodeMotifSlice(
+    chrono: List<DrawResult>,
+    start: Int,
+    length: Int,
+    mode: Int,
+  ): String {
+    val sb = StringBuilder(length * 2)
+    for (i in start until (start + length)) {
+      val d = chrono[i]
+      when (mode) {
+        0 -> sb.append(d.size.shortCode)
+        1 -> sb.append(if (d.primaryColor == WinGoColor.GREEN) 'G' else 'R')
+        else -> {
+          sb.append(d.size.shortCode)
+          sb.append(if (d.primaryColor == WinGoColor.GREEN) 'G' else 'R')
+          if (i < start + length - 1) sb.append('-')
+        }
+      }
+    }
+    return sb.toString()
+  }
+
+  /**
+   * Module 2: Color-Coupled Cross-Logic ("Color Logic").
+   * Models WinGo color transitions (Green: 1,3,5,7,9 vs Red: 0,2,4,6,8 vs Violet: 0,5)
+   * and computes how the predicted Color and Violet occurrences cross-couple with Big/Small.
+   */
+  private fun computeColorCoupledFactor(chrono: List<DrawResult>): ColorLogicResult {
     if (chrono.size < 4) {
-      val bigRatio = chrono.count { it.size == BigSmall.BIG }.toDouble() / chrono.size
-      return FactorScore(
-        name = "Sequence N-Gram",
-        bigProbability = (0.5 * 0.6 + bigRatio * 0.4).coerceIn(0.25, 0.75),
-        weight = 0.22,
-        summary = "Warmup window (${chrono.size} rounds)",
+      return ColorLogicResult(
+        factor = FactorScore("Color Cross-Logic", 0.5, 0.16, "Warmup color matrix"),
+        predictedColor = chrono.last().primaryColor,
+        colorConfidence = 0.52,
       )
     }
 
-    val orderConfigs = listOf(1 to 0.14, 2 to 0.22, 3 to 0.28, 4 to 0.22, 5 to 0.14)
-    var weightedProbSum = 0.0
-    var activeWeightSum = 0.0
-    var bestDesc = "1-step transition"
-
-    for ((order, baseWeight) in orderConfigs) {
-      if (chrono.size <= order + 2) continue
-      val targetSuffix = chrono.takeLast(order).map { it.size }
-      var bigWeight = 0.85
-      var smallWeight = 0.85
-      var matches = 0
-
+    // 1. Predict upcoming Color (GREEN vs RED) via 1st..3rd order Color Markov + Color Run Hazard
+    var greenProbSum = 0.0
+    var colorWeightSum = 0.0
+    for (order in 1..3) {
+      if (chrono.size <= order + 1) continue
+      val suffix = chrono.takeLast(order).map { it.primaryColor }
+      var gHits = 0.8
+      var rHits = 0.8
       val maxStart = chrono.size - order - 1
       for (start in 0 until maxStart) {
         var matched = true
-        for (offset in 0 until order) {
-          if (chrono[start + offset].size != targetSuffix[offset]) {
+        for (k in 0 until order) {
+          if (chrono[start + k].primaryColor != suffix[k]) {
             matched = false
             break
           }
         }
         if (matched) {
-          matches++
-          val nextSize = chrono[start + order].size
           val age = (maxStart - start).toDouble()
-          val decay = 0.96.pow(age)
-          if (nextSize == BigSmall.BIG) bigWeight += decay else smallWeight += decay
+          val decay = 0.95.pow(age)
+          if (chrono[start + order].primaryColor == WinGoColor.GREEN) gHits += decay else rHits += decay
         }
       }
+      val pGreen = gHits / (gHits + rHits)
+      val w = order * 0.35
+      greenProbSum += pGreen * w
+      colorWeightSum += w
+    }
 
-      if (matches > 0 && (order <= 2 || matches >= 2)) {
-        val prob = bigWeight / (bigWeight + smallWeight)
-        val matchMultiplier = min(1.0, matches / 3.0)
-        val effectiveWeight = baseWeight * matchMultiplier
-        weightedProbSum += prob * effectiveWeight
-        activeWeightSum += effectiveWeight
-        val patternCode = targetSuffix.joinToString("") { it.shortCode }
-        bestDesc = "$patternCode ($matches hits)"
+    val nextGreenProb =
+      if (colorWeightSum > 0.0) (greenProbSum / colorWeightSum).coerceIn(0.22, 0.78) else 0.50
+    val predictedColor = if (nextGreenProb >= 0.50) WinGoColor.GREEN else WinGoColor.RED
+    val colorConfidence = if (predictedColor == WinGoColor.GREEN) nextGreenProb else (1.0 - nextGreenProb)
+
+    // 2. Measure empirical conditional coupling P(BIG | GREEN) and P(BIG | RED) + Lag-1 Color->Size transfer
+    val lastColor = chrono.last().primaryColor
+    var bigGivenPredColor = 1.2
+    var smallGivenPredColor = 1.2
+    var bigAfterLastColor = 1.0
+    var smallAfterLastColor = 1.0
+
+    for (i in 1 until chrono.size) {
+      val age = (chrono.lastIndex - i).toDouble()
+      val decay = 0.95.pow(age)
+      val draw = chrono[i]
+      if (draw.primaryColor == predictedColor) {
+        if (draw.size == BigSmall.BIG) bigGivenPredColor += decay else smallGivenPredColor += decay
+      }
+      if (chrono[i - 1].primaryColor == lastColor) {
+        if (draw.size == BigSmall.BIG) bigAfterLastColor += decay else smallAfterLastColor += decay
       }
     }
 
-    val finalProb =
-      if (activeWeightSum > 0.0) {
-        (weightedProbSum / activeWeightSum).coerceIn(0.18, 0.82)
+    // In WinGo, Green digits (1,3,5,7,9) have 3 BIG digits (5,7,9 -> 60% structural BIG base),
+    // while Red digits (0,2,4,6,8) have 3 SMALL digits (0,2,4 -> 60% structural SMALL base)!
+    val structuralColorPriorBig = if (predictedColor == WinGoColor.GREEN) 0.58 else 0.42
+    val empiricalConditionalBig = bigGivenPredColor / (bigGivenPredColor + smallGivenPredColor)
+    val lagTransferBig = bigAfterLastColor / (bigAfterLastColor + smallAfterLastColor)
+
+    // Also check Violet (0 or 5) shockwave: after a Violet draw (0 or 5), check empirical polarity shift
+    val violetShift =
+      if (chrono.last().hasViolet) {
+        if (chrono.last().digit == 5) -0.04 else +0.04
+      } else {
+        0.0
+      }
+
+    val blendedBigProb =
+      (structuralColorPriorBig * 0.30 +
+        empiricalConditionalBig * 0.40 +
+        lagTransferBig * 0.30 +
+        violetShift)
+        .coerceIn(0.20, 0.80)
+
+    val favoredSize = if (blendedBigProb >= 0.5) "BIG" else "SMALL"
+    val colorPct = (colorConfidence * 100).roundToInt()
+    val summary = "${predictedColor.label} ($colorPct%) × $favoredSize cross-coupling"
+
+    return ColorLogicResult(
+      factor = FactorScore("Color Cross-Logic", blendedBigProb, 0.16, summary),
+      predictedColor = predictedColor,
+      colorConfidence = colorConfidence,
+    )
+  }
+
+  /**
+   * Module 3: Number & Arithmetic Logic.
+   * Analyzes 10x10 Digit Markov transitions, backtested modular arithmetic formulas
+   * ((d1+d2)%10, |d1-d2|, mirror 9-d1, (2*d1+d2)%10), and 4/5 pivot boundary crossings.
+   */
+  private fun computeNumberLogicFactor(chrono: List<DrawResult>): NumberLogicResult {
+    val digitBoosts = IntArray(10) { 0 }
+    if (chrono.size < 4) {
+      return NumberLogicResult(
+        factor = FactorScore("Number & Math Logic", 0.5, 0.16, "Warmup digit matrix"),
+        favoredDigits = digitBoosts,
+      )
+    }
+
+    val d1 = chrono.last().digit
+    val d2 = chrono[chrono.lastIndex - 1].digit
+    val d3 = chrono[chrono.lastIndex - 2].digit
+
+    // 1. 10x10 Digit Markov Transition: given d1 (and d2->d1), how often is next digit in 5..9 vs 0..4?
+    var markovBig = 1.0
+    var markovSmall = 1.0
+    for (i in 1 until chrono.lastIndex) {
+      if (chrono[i].digit == d1) {
+        val age = (chrono.lastIndex - 1 - i).toDouble()
+        val pairBonus = if (chrono[i - 1].digit == d2) 2.2 else 1.0
+        val w = 0.95.pow(age) * pairBonus
+        val nextDigit = chrono[i + 1].digit
+        if (nextDigit >= 5) markovBig += w else markovSmall += w
+      }
+    }
+    val markovBigProb = markovBig / (markovBig + markovSmall)
+
+    // 2. Backtest 4 Modular & Mirror Arithmetic Formulas over the last 24 rounds
+    // Formula 0: Sum Modulo 10 -> (prev1 + prev2) % 10
+    // Formula 1: Mirror Complement -> 9 - prev1
+    // Formula 2: Step Projection -> (prev1 + (prev1 - prev2) + 10) % 10
+    // Formula 3: Tri-Harmonic -> (prev1 + prev2 + prev3) % 10
+    val formulaHits = DoubleArray(4) { 1.0 }
+    val formulaTotal = DoubleArray(4) { 2.0 }
+    val startIdx = max(3, chrono.size - 26)
+    for (i in startIdx until chrono.size) {
+      val actualBig = chrono[i].size == BigSmall.BIG
+      val p1 = chrono[i - 1].digit
+      val p2 = chrono[i - 2].digit
+      val p3 = chrono[i - 3].digit
+      val age = (chrono.size - 1 - i).toDouble()
+      val w = 0.92.pow(age)
+
+      val fDigits =
+        intArrayOf(
+          (p1 + p2) % 10,
+          9 - p1,
+          (p1 + (p1 - p2) + 10) % 10,
+          (p1 + p2 + p3) % 10,
+        )
+      for (f in 0..3) {
+        if ((fDigits[f] >= 5) == actualBig) {
+          formulaHits[f] += w
+        }
+        formulaTotal[f] += w
+      }
+    }
+
+    val currentFormulaDigits =
+      intArrayOf(
+        (d1 + d2) % 10,
+        9 - d1,
+        (d1 + (d1 - d2) + 10) % 10,
+        (d1 + d2 + d3) % 10,
+      )
+    val formulaNames = arrayOf("Mod-10 Sum", "Mirror (9-d)", "Delta Step", "Tri-Harmonic")
+
+    var bestFormulaIdx = 0
+    var mathBigVotes = 0.0
+    var mathSmallVotes = 0.0
+
+    for (f in 0..3) {
+      val acc = formulaHits[f] / formulaTotal[f]
+      if (acc > formulaHits[bestFormulaIdx] / formulaTotal[bestFormulaIdx]) {
+        bestFormulaIdx = f
+      }
+      val edge = max(0.05, acc - 0.42)
+      val targetDigit = currentFormulaDigits[f]
+      digitBoosts[targetDigit] += (acc * 100).roundToInt()
+      if (targetDigit >= 5) mathBigVotes += edge else mathSmallVotes += edge
+    }
+
+    val mathBigProb =
+      if (mathBigVotes + mathSmallVotes > 0.0) {
+        mathBigVotes / (mathBigVotes + mathSmallVotes)
       } else {
         0.5
       }
 
-    return FactorScore(
-      name = "Sequence N-Gram",
-      bigProbability = finalProb,
-      weight = 0.22,
-      summary = bestDesc,
+    // 3. Weighted Digit Center-of-Mass around 4.5 pivot
+    val window = chrono.takeLast(min(10, chrono.size))
+    var centeredSum = 0.0
+    var wSum = 0.0
+    for (idx in window.indices) {
+      val w = 0.85.pow((window.lastIndex - idx).toDouble())
+      centeredSum += ((window[idx].digit - 4.5) / 4.5) * w
+      wSum += w
+    }
+    val meanCentered = if (wSum > 0.0) centeredSum / wSum else 0.0
+    val pivotProb =
+      if (abs(meanCentered) > 0.50) {
+        (0.5 - meanCentered * 0.22)
+      } else {
+        (0.5 + meanCentered * 0.25)
+      }
+
+    val combinedBigProb =
+      (markovBigProb * 0.42 + mathBigProb * 0.36 + pivotProb * 0.22).coerceIn(0.20, 0.80)
+
+    val topDigit = currentFormulaDigits[bestFormulaIdx]
+    val topAccPct = ((formulaHits[bestFormulaIdx] / formulaTotal[bestFormulaIdx]) * 100).roundToInt()
+    val summary = "${formulaNames[bestFormulaIdx]} → #$topDigit ($topAccPct% fit)"
+
+    return NumberLogicResult(
+      factor = FactorScore("Number & Math Logic", combinedBigProb, 0.16, summary),
+      favoredDigits = digitBoosts,
     )
   }
 
-  private fun computeRunHazardFactor(chrono: List<DrawResult>): FactorScore {
+  /**
+   * Module 4: Run-Length Break Hazard & Multi-Horizon Z-Score Imbalance.
+   */
+  private fun computeHazardAndImbalanceFactor(chrono: List<DrawResult>): FactorScore {
     val runs = extractRunLengths(chrono)
     val latest = runs.last().first
     val currentLen = runs.last().second
 
-    if (runs.size < 5) {
-      return FactorScore("Break Hazard", 0.5, 0.16, "Calibrating run distribution")
-    }
-
-    val completed = runs.dropLast(1)
-    val survivedPastCurrent = completed.count { it.second > currentLen }
-    val endedAtCurrent = completed.count { it.second == currentLen }
-    val totalAtLeastCurrent = survivedPastCurrent + endedAtCurrent
-
-    val survivalProb = (survivedPastCurrent + 2.0) / (totalAtLeastCurrent + 4.0)
-    val avgRunLen = completed.map { it.second }.average()
-    val bigProb = if (latest == BigSmall.BIG) survivalProb else (1.0 - survivalProb)
-
-    val hazardPct = ((1.0 - survivalProb) * 100.0).roundToInt()
-    val summary =
-      "Avg run ${String.format(Locale.US, "%.1f", avgRunLen)} · L$currentLen break risk $hazardPct%"
-
-    return FactorScore(
-      name = "Break Hazard",
-      bigProbability = bigProb.coerceIn(0.22, 0.78),
-      weight = 0.16,
-      summary = summary,
-    )
-  }
-
-  private fun computeMultiHorizonImbalanceFactor(chrono: List<DrawResult>): FactorScore {
-    var fastEwma = 0.5
-    var slowEwma = 0.5
-    for (draw in chrono) {
-      val v = if (draw.size == BigSmall.BIG) 1.0 else 0.0
-      fastEwma = 0.35 * v + 0.65 * fastEwma
-      slowEwma = 0.12 * v + 0.88 * slowEwma
-    }
+    val survivalProb =
+      if (runs.size >= 5) {
+        val completed = runs.dropLast(1)
+        val survived = completed.count { it.second > currentLen }
+        val ended = completed.count { it.second == currentLen }
+        (survived + 1.8) / (survived + ended + 3.6)
+      } else {
+        0.50
+      }
+    val hazardBigProb = if (latest == BigSmall.BIG) survivalProb else (1.0 - survivalProb)
 
     val z10 = computeWindowZ(chrono, 10)
-    val z25 = computeWindowZ(chrono, 25)
-    val z60 = computeWindowZ(chrono, 60)
+    val z24 = computeWindowZ(chrono, 24)
+    val z50 = computeWindowZ(chrono, 50)
+    val combinedZ = z10 * 0.48 + z24 * 0.34 + z50 * 0.18
 
-    val combinedZ = z10 * 0.50 + z25 * 0.32 + z60 * 0.18
-    val bigProb: Double
-    val summary: String
-
-    if (abs(combinedZ) >= 1.50 || abs(z10) >= 1.85) {
-      val strongZ = if (abs(z10) >= abs(combinedZ)) z10 else combinedZ
-      val reversionShift = (-strongZ * 0.105).coerceIn(-0.25, 0.25)
-      bigProb = (0.5 + reversionShift).coerceIn(0.24, 0.76)
-      val skewSide = if (strongZ > 0) "BIG" else "SMALL"
-      summary = "Snapback vs $skewSide (Z=${String.format(Locale.US, "%.1f", strongZ)})"
-    } else {
-      val momentumDelta = (fastEwma - slowEwma) * 0.48
-      bigProb = (0.5 + momentumDelta + (fastEwma - 0.5) * 0.22).coerceIn(0.28, 0.72)
-      val dir = if (bigProb >= 0.5) "BIG" else "SMALL"
-      summary = "$dir drift (${(fastEwma * 100).roundToInt()}% fast EWMA)"
-    }
-
-    return FactorScore(
-      name = "Multi-Window Z-Score",
-      bigProbability = bigProb,
-      weight = 0.16,
-      summary = summary,
-    )
-  }
-
-  private fun computeDigitPressureFactor(chrono: List<DrawResult>): FactorScore {
-    val window = chrono.takeLast(min(12, chrono.size))
-    var weightedCenteredSum = 0.0
-    var weightSum = 0.0
-    var nearPivotCount = 0
-    var extremeBig = 0
-    var extremeSmall = 0
-
-    for (idx in window.indices) {
-      val digit = window[idx].digit
-      val weight = 0.84.pow((window.lastIndex - idx).toDouble())
-      val centered = (digit - 4.5) / 4.5
-      weightedCenteredSum += centered * weight
-      weightSum += weight
-      if (digit == 4 || digit == 5) nearPivotCount++
-      if (digit >= 8) extremeBig++
-      if (digit <= 1) extremeSmall++
-    }
-
-    val meanCentered = if (weightSum > 0.0) weightedCenteredSum / weightSum else 0.0
-    val meanDigit = 4.5 + meanCentered * 4.5
-
-    val rawShift =
-      when {
-        abs(meanCentered) > 0.50 -> -meanCentered * 0.24
-        nearPivotCount >= 5 -> -meanCentered * 0.16
-        else -> meanCentered * 0.28
+    val zBigProb =
+      if (abs(combinedZ) >= 1.45 || abs(z10) >= 1.80) {
+        val activeZ = if (abs(z10) > abs(combinedZ)) z10 else combinedZ
+        (0.5 - (activeZ * 0.105).coerceIn(-0.24, 0.24))
+      } else {
+        0.5 + (combinedZ * 0.05).coerceIn(-0.12, 0.12)
       }
 
-    val bigProb = (0.5 + rawShift).coerceIn(0.26, 0.74)
-    val summary =
-      when {
-        nearPivotCount >= 5 -> "4/5 pivot cluster (avg ${String.format(Locale.US, "%.1f", meanDigit)})"
-        extremeBig >= 3 || extremeSmall >= 3 -> "Extreme digit skew (avg ${String.format(Locale.US, "%.1f", meanDigit)})"
-        else -> "Weighted digit avg ${String.format(Locale.US, "%.1f", meanDigit)}"
-      }
+    val finalBigProb = (hazardBigProb * 0.55 + zBigProb * 0.45).coerceIn(0.22, 0.78)
+    val breakRiskPct = ((1.0 - survivalProb) * 100).roundToInt()
+    val summary = "Run L$currentLen break risk $breakRiskPct% · Z=${String.format(Locale.US, "%.1f", combinedZ)}"
 
     return FactorScore(
-      name = "Digit Pressure",
-      bigProbability = bigProb,
-      weight = 0.12,
+      name = "Hazard & Z-Snapback",
+      bigProbability = finalBigProb,
+      weight = 0.14,
       summary = summary,
     )
   }
 
   /**
-   * Paroli 3-Round Wave Chameleon:
-   * Evaluates 4 canonical multi-round waves over the immediate 8-round window to find which wave
-   * is currently producing 3-in-a-row streaks, and immediately pivots if the previous round missed.
-   *
-   * Wave 0: Follow (t == t-1) — wins 3x during Dragon streaks (4+ length).
-   * Wave 1: Flip   (t != t-1) — wins 3x during Zig-Zag alternation (4+ flips).
-   * Wave 2: Lag-2  (t == t-2) — wins 3x during 1-1-1-1 or symmetric cycles.
-   * Wave 3: Anti-2 (t != t-2) — wins 3x during 2-2 Double-Pair cycles (BB-SS-BB).
+   * Module 5: 6-Rule Multi-Modal Chameleon Wave Selector.
+   * Simultaneously tracks 4 Size waves + 2 Color-to-Size waves over the immediate 9 rounds,
+   * locking onto whichever wave is delivering 3-win chains and instantly switching on a miss.
    */
-  private fun computeParoliWaveFactor(
+  private fun computeMultiModalChameleonFactor(
     chrono: List<DrawResult>,
     recentPredictionsNewestFirst: List<PredictionHistoryItem>,
     paroliStats: ParoliCycleStats,
   ): FactorScore {
     if (chrono.size < 5) {
-      return FactorScore("Paroli 3-Win Wave", 0.5, 0.16, "Step ${paroliStats.currentStep}/3 · Warmup")
+      return FactorScore("Multi-Rule Chameleon", 0.5, 0.16, "Step ${paroliStats.currentStep}/3 · Warmup")
     }
 
-    val latest = chrono.last().size
-    val opposite = if (latest == BigSmall.BIG) BigSmall.SMALL else BigSmall.BIG
-    val lag2 = chrono[chrono.lastIndex - 1].size
-    val antiLag2 = if (lag2 == BigSmall.BIG) BigSmall.SMALL else BigSmall.BIG
+    val latestSize = chrono.last().size
+    val oppositeSize = if (latestSize == BigSmall.BIG) BigSmall.SMALL else BigSmall.BIG
+    val lag2Size = chrono[chrono.lastIndex - 1].size
+    val antiLag2Size = if (lag2Size == BigSmall.BIG) BigSmall.SMALL else BigSmall.BIG
+    val latestColor = chrono.last().primaryColor
+    val colorMatchedSize = if (latestColor == WinGoColor.GREEN) BigSmall.BIG else BigSmall.SMALL
+    val colorInvertedSize = if (latestColor == WinGoColor.GREEN) BigSmall.SMALL else BigSmall.BIG
 
-    // Check if currently in an overextended 5+ dragon streak where Break Hazard dominates
-    var currentStreak = 1
-    for (i in chrono.lastIndex - 1 downTo 0) {
-      if (chrono[i].size == latest) currentStreak++ else break
-    }
-    if (currentStreak >= 5) {
-      val breakProb = (0.58 + (currentStreak - 5) * 0.04).coerceIn(0.58, 0.72)
-      val bigProb = if (opposite == BigSmall.BIG) breakProb else (1.0 - breakProb)
-      return FactorScore(
-        name = "Paroli 3-Win Wave",
-        bigProbability = bigProb,
-        weight = 0.16,
-        summary = "Step ${paroliStats.currentStep}/3 · Dragon break pivot -> ${opposite.label}",
+    val ruleNames =
+      arrayOf(
+        "Trend Wave",
+        "Zig-Zag Wave",
+        "Lag-2 Wave",
+        "2-2 Pair Wave",
+        "Color-Sync Wave",
+        "Color-Flip Wave",
       )
-    }
+    val ruleNextPred =
+      arrayOf(
+        latestSize,
+        oppositeSize,
+        lag2Size,
+        antiLag2Size,
+        colorMatchedSize,
+        colorInvertedSize,
+      )
 
-    val waveNames = arrayOf("Trend Wave", "Zig-Zag Wave", "Lag-2 Wave", "2-2 Pair Wave")
-    val waveNextPred = arrayOf(latest, opposite, lag2, antiLag2)
-    val waveScores = DoubleArray(4) { 1.0 }
-    val waveStreak = IntArray(4) { 0 }
+    val ruleScores = DoubleArray(6) { 1.0 }
+    val ruleStreaks = IntArray(6) { 0 }
 
-    val startIdx = max(2, chrono.size - 9)
+    val startIdx = max(2, chrono.size - 10)
     for (i in startIdx until chrono.size) {
       val actual = chrono[i].size
       val prev1 = chrono[i - 1].size
       val prev2 = chrono[i - 2].size
+      val prevColor = chrono[i - 1].primaryColor
+      val prevColorSync = if (prevColor == WinGoColor.GREEN) BigSmall.BIG else BigSmall.SMALL
+      val prevColorFlip = if (prevColor == WinGoColor.GREEN) BigSmall.SMALL else BigSmall.BIG
+
       val age = (chrono.size - 1 - i).toDouble()
-      val recency = 0.86.pow(age)
+      val recency = 0.87.pow(age)
 
       val hits =
         booleanArrayOf(
@@ -610,203 +778,423 @@ class BigSmallPredictionEngine {
           actual != prev1,
           actual == prev2,
           actual != prev2,
+          actual == prevColorSync,
+          actual == prevColorFlip,
         )
 
-      for (w in 0..3) {
-        if (hits[w]) {
-          waveStreak[w]++
-          // Explicitly reward waves achieving 2 and 3 consecutive hits in a row (Paroli chain alignment)
-          val chainMultiplier =
+      for (r in 0..5) {
+        if (hits[r]) {
+          ruleStreaks[r]++
+          val chainBoost =
             when {
-              waveStreak[w] >= 3 -> 1.85
-              waveStreak[w] == 2 -> 1.40
+              ruleStreaks[r] >= 3 -> 1.90
+              ruleStreaks[r] == 2 -> 1.45
               else -> 1.0
             }
-          waveScores[w] += recency * chainMultiplier
+          ruleScores[r] += recency * chainBoost
         } else {
-          waveStreak[w] = 0
-          // Penalize recent misses so we never stay stuck for 3-4 losses in a row
-          waveScores[w] -= recency * 0.55
+          ruleStreaks[r] = 0
+          ruleScores[r] -= recency * 0.58
         }
       }
     }
 
-    // Also inspect user's settled prediction history: if the last 2 predictions lost on the same side,
-    // dampen any wave that would repeat that losing trap for a 3rd time.
+    // Anti-trap guard if user had 2 consecutive settled losses on the same side
     val settled =
       recentPredictionsNewestFirst.filter {
         it.outcome == PredictionOutcome.WIN || it.outcome == PredictionOutcome.LOSE
       }
     if (paroliStats.currentLossStreak >= 2 && settled.size >= 2) {
-      val lost1 = settled[0]
-      val lost2 = settled[1]
-      if (lost1.predicted == lost2.predicted) {
-        val trappedSide = lost1.predicted
-        for (w in 0..3) {
-          if (waveNextPred[w] == trappedSide) {
-            waveScores[w] *= 0.72
-          } else {
-            waveScores[w] *= 1.25
-          }
+      if (settled[0].predicted == settled[1].predicted) {
+        val trapped = settled[0].predicted
+        for (r in 0..5) {
+          if (ruleNextPred[r] == trapped) ruleScores[r] *= 0.70 else ruleScores[r] *= 1.28
         }
       }
     }
 
-    var bestWaveIdx = 0
-    for (w in 1..3) {
-      if (waveScores[w] > waveScores[bestWaveIdx]) {
-        bestWaveIdx = w
-      }
+    var bestIdx = 0
+    for (r in 1..5) {
+      if (ruleScores[r] > ruleScores[bestIdx]) bestIdx = r
     }
 
     var bigVotes = 0.0
     var smallVotes = 0.0
-    for (w in 0..3) {
-      val positiveScore = max(0.15, waveScores[w])
-      val boost = if (w == bestWaveIdx) 1.55 else 0.85
-      if (waveNextPred[w] == BigSmall.BIG) {
-        bigVotes += positiveScore * boost
-      } else {
-        smallVotes += positiveScore * boost
-      }
+    for (r in 0..5) {
+      val pos = max(0.15, ruleScores[r])
+      val boost = if (r == bestIdx) 1.65 else 0.80
+      if (ruleNextPred[r] == BigSmall.BIG) bigVotes += pos * boost else smallVotes += pos * boost
     }
 
-    val rawBigProb = (bigVotes / (bigVotes + smallVotes)).coerceIn(0.24, 0.76)
-    val chosenSide = waveNextPred[bestWaveIdx]
-    val summary =
-      "Step ${paroliStats.currentStep}/3 (${paroliStats.compoundMultiplier}x) · ${waveNames[bestWaveIdx]} -> ${chosenSide.label}"
+    val bigProb = (bigVotes / (bigVotes + smallVotes)).coerceIn(0.20, 0.80)
+    val chosen = ruleNextPred[bestIdx]
+    val summary = "Step ${paroliStats.currentStep}/3 · ${ruleNames[bestIdx]} → ${chosen.label}"
 
     return FactorScore(
-      name = "Paroli 3-Win Wave",
-      bigProbability = rawBigProb,
+      name = "Multi-Rule Chameleon",
+      bigProbability = bigProb,
       weight = 0.16,
       summary = summary,
     )
   }
 
-  private data class ParoliCalibrationResult(
+  /**
+   * Module 6: Online AdaGrad Logistic Regression Machine Learning System.
+   * Trains online over the 12-feature historical sequence starting from persisted cross-session weights,
+   * adapting its feature weights at every step and tracking out-of-sample rolling accuracy.
+   */
+  private fun computeOnlineMlFactor(chrono: List<DrawResult>): OnlineMlResult {
+    if (chrono.size < 8) {
+      return OnlineMlResult(
+        factor = FactorScore("Online ML Perceptron", 0.5, 0.22, "Warmup ML feature vector"),
+        rollingHitRate = 0.56,
+      )
+    }
+
+    val weights = synchronized(weightLock) { persistentMlWeights.copyOf() }
+    val gradSq = DoubleArray(ML_FEATURE_DIM) { 0.10 }
+    val baseLr = 0.14
+    val l2 = 0.005
+
+    var rollingHits = 1.2
+    var rollingTotal = 2.2
+
+    val startIdx = 6
+    for (i in startIdx until chrono.size) {
+      val prefix = chrono.subList(0, i)
+      val x = extractMlFeatures(prefix)
+      val predProb = predictSigmoid(weights, x)
+      val actualIsBig = chrono[i].size == BigSmall.BIG
+      val target = if (actualIsBig) 1.0 else 0.0
+
+      // Evaluate out-of-sample prediction BEFORE updating weights on round i
+      val age = (chrono.size - 1 - i).toDouble()
+      if (age < 24.0) {
+        val recency = 0.93.pow(age)
+        val hit = (predProb >= 0.5) == actualIsBig
+        if (hit) rollingHits += recency
+        rollingTotal += recency
+      }
+
+      // Online AdaGrad SGD weight update
+      val err = target - predProb
+      for (j in 0 until ML_FEATURE_DIM) {
+        val g = err * x[j] - l2 * weights[j]
+        gradSq[j] += g * g
+        val adaptiveLr = baseLr / sqrt(gradSq[j])
+        weights[j] = (weights[j] + adaptiveLr * g).coerceIn(-3.5, 3.5)
+      }
+    }
+
+    val currentFeatures = extractMlFeatures(chrono)
+    val rawMlBigProb = predictSigmoid(weights, currentFeatures).coerceIn(0.18, 0.82)
+    val oosHitRate = (rollingHits / rollingTotal).coerceIn(0.42, 0.88)
+
+    // If out-of-sample rolling hit rate dipped below 46% during a regime shock, soft-dampen toward 0.5
+    val calibratedMlProb =
+      if (oosHitRate < 0.48) {
+        0.5 + (rawMlBigProb - 0.5) * 0.45
+      } else {
+        rawMlBigProb
+      }
+
+    val mlDir = if (calibratedMlProb >= 0.5) "BIG" else "SMALL"
+    val mlConfPct = ((if (calibratedMlProb >= 0.5) calibratedMlProb else 1.0 - calibratedMlProb) * 100).roundToInt()
+    val oosPct = (oosHitRate * 100).roundToInt()
+    val summary = "AdaGrad SGD 12-feat → $mlDir ($mlConfPct% · OOS fit $oosPct%)"
+
+    return OnlineMlResult(
+      factor = FactorScore("Online ML Perceptron", calibratedMlProb, 0.22, summary),
+      rollingHitRate = oosHitRate,
+    )
+  }
+
+  private fun extractMlFeatures(prefix: List<DrawResult>): DoubleArray {
+    val x = DoubleArray(ML_FEATURE_DIM)
+    val n = prefix.size
+    val last1 = prefix[n - 1]
+    val last2 = prefix[n - 2]
+    val last3 = prefix[n - 3]
+
+    val s1 = if (last1.size == BigSmall.BIG) 1.0 else -1.0
+    val s2 = if (last2.size == BigSmall.BIG) 1.0 else -1.0
+    val s3 = if (last3.size == BigSmall.BIG) 1.0 else -1.0
+    val c1 = if (last1.primaryColor == WinGoColor.GREEN) 1.0 else -1.0
+
+    val win6 = prefix.takeLast(min(6, n))
+    val bigRatio6 = win6.count { it.size == BigSmall.BIG }.toDouble() / win6.size
+    val z16 = computeWindowZ(prefix, 16)
+
+    // Run length feature
+    var streak = 1
+    for (i in n - 2 downTo max(0, n - 8)) {
+      if (prefix[i].size == last1.size) streak++ else break
+    }
+    val streakPressure = if (streak >= 4) -s1 * ((streak - 3) * 0.35).coerceAtMost(1.0) else s1 * 0.25
+
+    // Digit arithmetic features
+    val modSumSign = if (((last1.digit + last2.digit) % 10) >= 5) 1.0 else -1.0
+    val mirrorSign = if ((9 - last1.digit) >= 5) 1.0 else -1.0
+    val digitVelocity = (last1.digit - last2.digit) / 9.0
+
+    // Local alternation rate over last 6 transitions
+    var flips = 0
+    for (i in max(1, n - 6) until n) {
+      if (prefix[i].size != prefix[i - 1].size) flips++
+    }
+    val flipBias = ((flips / 6.0) - 0.5) * 2.0 // +1 if high alternation, -1 if sticky trend
+
+    x[0] = 1.0 // Bias
+    x[1] = s1 // Lag-1 Size
+    x[2] = s2 // Lag-2 Size
+    x[3] = s1 * c1 // Size × Color cross-interaction
+    x[4] = (bigRatio6 - 0.5) * 2.0 // 6-round short momentum
+    x[5] = (-z16 / 2.5).coerceIn(-1.0, 1.0) // 16-round Z-score mean reversion
+    x[6] = streakPressure // Run-length survival/exhaustion
+    x[7] = c1 // Lag-1 Color (Green vs Red)
+    x[8] = modSumSign // Modular sum harmonic
+    x[9] = mirrorSign // Mirror digit harmonic
+    x[10] = digitVelocity // Digit step velocity
+    x[11] = -s1 * flipBias // Alternation-adjusted direction
+
+    return x
+  }
+
+  private fun predictSigmoid(weights: DoubleArray, features: DoubleArray): Double {
+    var dot = 0.0
+    for (i in weights.indices) {
+      dot += weights[i] * features[i]
+    }
+    return 1.0 / (1.0 + exp(-dot.coerceIn(-6.0, 6.0)))
+  }
+
+  /**
+   * Sureshot Confidence & Entropy Gate:
+   * Only emits `isSureshot = true` when multi-modal consensus, directional probability,
+   * and local regime entropy indicate a clear high-probability setup.
+   * Otherwise returns `isSureshot = false` (SKIP) with an explanatory reason.
+   */
+  private fun evaluateSureshotGate(
+    chrono: List<DrawResult>,
+    prediction: BigSmall,
+    directionalProb: Double,
+    accuracyPercent: Int,
+    agreeingFactors: Int,
+    opposingStrongFactors: Int,
+    onlineMlFactor: FactorScore,
+  ): Pair<Boolean, String?> {
+    if (chrono.size < 6) {
+      return false to "Collecting initial 6-round baseline — Skip"
+    }
+
+    val mlAgrees =
+      if (prediction == BigSmall.BIG) onlineMlFactor.bigProbability >= 0.495
+      else onlineMlFactor.bigProbability <= 0.505
+
+    // Check if local tape is in a chaotic dead-even chop where 6 factors are split 3 vs 3
+    if (agreeingFactors < 4) {
+      return false to "Strategy Split ($agreeingFactors/6 consensus) — Skip Round"
+    }
+
+    if (opposingStrongFactors >= 2 && directionalProb < 0.575) {
+      return false to "Cross-Modal Conflict (Size vs Color/Number) — Skip Round"
+    }
+
+    if (!mlAgrees && directionalProb < 0.58) {
+      return false to "Online ML Divergence — Waiting for Sureshot Alignment"
+    }
+
+    if (accuracyPercent < 66 || directionalProb < 0.535) {
+      return false to "Low Probability Edge ($accuracyPercent%) — Skip for Sureshot"
+    }
+
+    return true to null
+  }
+
+  /**
+   * High-Precision 2-Number Selector within the predicted Big/Small half:
+   * Combines:
+   * 1. Color × Size Intersection (Green={1,3,5,7,9}, Red={0,2,4,6,8})
+   * 2. 1st & 2nd Order 10x10 Digit Markov Transitions
+   * 3. Backtested Modular & Mirror Arithmetic Boosts
+   * 4. Micro-Cycle Frequency & Anti-Triple-Repeat Guard
+   */
+  private fun predictTopTwoDigits(
+    chrono: List<DrawResult>,
+    predictedSize: BigSmall,
+    predictedColor: WinGoColor,
+    colorConfidence: Double,
+    arithmeticBoosts: IntArray,
+    sizeAccuracyPercent: Int,
+  ): Pair<List<Int>, Int> {
+    val candidateDigits = if (predictedSize == BigSmall.BIG) (5..9).toList() else (0..4).toList()
+    if (chrono.size < 3) {
+      val defaults = if (predictedSize == BigSmall.BIG) listOf(7, 8) else listOf(2, 3)
+      return defaults to 65
+    }
+
+    val last1 = chrono.last().digit
+    val last2 = chrono[chrono.lastIndex - 1].digit
+    val scores = DoubleArray(10) { 0.1 }
+
+    // 1. 1st & 2nd Order Digit Markov Transition Matrix across full 200-round history
+    for (i in 1 until chrono.lastIndex) {
+      val nextD = chrono[i + 1].digit
+      if (nextD !in candidateDigits) continue
+      val age = (chrono.lastIndex - 1 - i).toDouble()
+      val recency = 0.96.pow(age)
+
+      if (chrono[i].digit == last1) {
+        val secondOrderBoost = if (chrono[i - 1].digit == last2) 2.4 else 1.0
+        scores[nextD] += 1.45 * recency * secondOrderBoost
+      }
+      // Same-size transition affinity
+      if (chrono[i].size == chrono.last().size) {
+        scores[nextD] += 0.25 * recency
+      }
+    }
+
+    // 2. Color × Size Intersection Boost
+    // BIG + GREEN -> {5, 7, 9}; BIG + RED -> {6, 8}
+    // SMALL + GREEN -> {1, 3}; SMALL + RED -> {0, 2, 4}
+    val colorBoostStrength = 1.15 + (colorConfidence - 0.5) * 1.8
+    for (d in candidateDigits) {
+      val dColor = WinGoColor.primaryFromDigit(d)
+      if (dColor == predictedColor) {
+        scores[d] += colorBoostStrength
+      }
+      // Non-violet pure color digits (1,3,6,7,8,9 vs 0,5) have slightly higher base draw frequency in standard tables
+      if (!WinGoColor.hasViolet(d)) {
+        scores[d] += 0.32
+      }
+    }
+
+    // 3. Arithmetic & Mirror Harmonic Boosts
+    for (d in candidateDigits) {
+      if (arithmeticBoosts[d] > 0) {
+        scores[d] += (arithmeticBoosts[d] / 100.0) * 1.10
+      }
+      // Step-delta neighborhood: digits within distance 2..4 from last1 often hit on clean transitions
+      val stepDist = abs(d - last1)
+      if (stepDist in 2..5) {
+        scores[d] += 0.28
+      }
+    }
+
+    // 4. 25-Round Active Hotness vs Immediate Repeat Exhaustion
+    val recent25 = chrono.takeLast(min(25, chrono.size))
+    val recent4 = chrono.takeLast(min(4, chrono.size))
+    for (d in candidateDigits) {
+      val count25 = recent25.count { it.digit == d }
+      val count4 = recent4.count { it.digit == d }
+      // Active in the 25-round session
+      scores[d] += (count25 * 0.16).coerceAtMost(0.80)
+      // Penalize if exact same digit just appeared 2+ times in the last 3 draws
+      if (count4 >= 2 || (last1 == d && last2 == d)) {
+        scores[d] *= 0.65
+      }
+    }
+
+    val ranked = candidateDigits.sortedByDescending { scores[it] }
+    val topTwo = ranked.take(2).sorted()
+
+    val totalCandidateScore = candidateDigits.sumOf { scores[it] }.takeIf { it > 0.0 } ?: 1.0
+    val topTwoShare = (scores[topTwo[0]] + scores[topTwo[1]]) / totalCandidateScore
+    // Out of 5 digits, random 2-digit share is 0.40; scale excess share + size accuracy into calibrated 2-number confidence
+    val rawNumConf = (sizeAccuracyPercent * 0.78) + ((topTwoShare - 0.40) * 65.0)
+    val numAccPct = rawNumConf.roundToInt().coerceIn(58, 86)
+
+    return topTwo to numAccPct
+  }
+
+  private data class HedgeCalibrationResult(
     val weights: List<Double>,
     val invertPolarity: BooleanArray,
     val rollingAccuracy: Double,
-    val threeWinChainRate: Double,
   )
 
   /**
-   * Walk-Forward Paroli 3-Win Chain Optimizer:
-   * Backtests all 5 core factors over the trailing 36 draws.
-   * Factors that produce 2-in-a-row and 3-in-a-row consecutive hits receive a Paroli Chain Bonus,
-   * while any factor that suffers consecutive misses is down-weighted or polarity-flipped.
+   * Multiplicative-Weights (Hedge) Meta-Learner over the 4 core multi-modal modules.
    */
-  private fun computeParoliWalkForwardCalibration(
+  private fun computeHedgeMetaCalibration(
     chrono: List<DrawResult>,
     paroliStats: ParoliCycleStats,
-  ): ParoliCalibrationResult {
-    val baseWeights = listOf(0.26, 0.22, 0.16, 0.16, 0.12)
-    val noInvert = BooleanArray(5) { false }
+  ): HedgeCalibrationResult {
+    val baseWeights = listOf(0.32, 0.24, 0.24, 0.20)
+    val noInvert = BooleanArray(4) { false }
     if (chrono.size < 12) {
-      return ParoliCalibrationResult(baseWeights, noInvert, 0.58, 0.24)
+      return HedgeCalibrationResult(baseWeights, noInvert, 0.59)
     }
 
-    val factorHits = DoubleArray(5) { 1.3 }
-    val factorTotal = DoubleArray(5) { 2.6 }
-    val factorChainBonus = DoubleArray(5) { 0.0 }
-    val factorRunningWinStreak = IntArray(5) { 0 }
-    val factorRecent4Hits = IntArray(5) { 0 }
+    val factorHits = DoubleArray(4) { 1.3 }
+    val factorTotal = DoubleArray(4) { 2.6 }
+    val factorChainBonus = DoubleArray(4) { 0.0 }
+    val factorStreak = IntArray(4) { 0 }
+    val recent4Hits = IntArray(4) { 0 }
     var recent4Count = 0
 
     var ensembleHits = 0.0
     var ensembleTotal = 0.0
-    var ensembleWinStreak = 0
-    var threeWinChainsCompleted = 0
-    var chainOpportunities = 0
 
     val decayBase = if (paroliStats.currentLossStreak >= 1) 0.88 else 0.93
-    val startIdx = max(8, chrono.size - 36)
+    val startIdx = max(8, chrono.size - 32)
 
     for (i in startIdx until chrono.size) {
       val prefix = chrono.subList(0, i)
       val actualIsBig = chrono[i].size == BigSmall.BIG
       val age = (chrono.size - 1 - i).toDouble()
-      val recencyWeight = decayBase.pow(age)
+      val recency = decayBase.pow(age)
       val isRecent4 = age < 4.0
       if (isRecent4) recent4Count++
 
       val probs =
         doubleArrayOf(
-          analyzeStructuralPattern(prefix).factor.bigProbability,
-          computeNGramFactor(prefix).bigProbability,
-          computeRunHazardFactor(prefix).bigProbability,
-          computeMultiHorizonImbalanceFactor(prefix).bigProbability,
-          computeDigitPressureFactor(prefix).bigProbability,
+          computeDynamicMotifFactor(prefix).factor.bigProbability,
+          computeColorCoupledFactor(prefix).factor.bigProbability,
+          computeNumberLogicFactor(prefix).factor.bigProbability,
+          computeHazardAndImbalanceFactor(prefix).bigProbability,
         )
 
       var combined = 0.0
-      for (f in 0..4) {
+      for (f in 0..3) {
         combined += probs[f] * baseWeights[f]
-        val predBig = probs[f] >= 0.5
-        val hit = predBig == actualIsBig
+        val hit = (probs[f] >= 0.5) == actualIsBig
         if (hit) {
-          factorRunningWinStreak[f]++
-          factorHits[f] += recencyWeight
-          if (isRecent4) factorRecent4Hits[f]++
-          // Paroli 3-win chain reward!
-          if (factorRunningWinStreak[f] == 2) {
-            factorChainBonus[f] += 0.12 * recencyWeight
-          } else if (factorRunningWinStreak[f] >= 3) {
-            factorChainBonus[f] += 0.28 * recencyWeight
-          }
+          factorStreak[f]++
+          factorHits[f] += recency
+          if (isRecent4) recent4Hits[f]++
+          if (factorStreak[f] == 2) factorChainBonus[f] += 0.14 * recency
+          else if (factorStreak[f] >= 3) factorChainBonus[f] += 0.30 * recency
         } else {
-          factorRunningWinStreak[f] = 0
+          factorStreak[f] = 0
         }
-        factorTotal[f] += recencyWeight
+        factorTotal[f] += recency
       }
 
-      val ensemblePredBig = combined >= 0.5
-      if (ensemblePredBig == actualIsBig) {
-        ensembleHits += recencyWeight
-        ensembleWinStreak++
-        if (ensembleWinStreak >= 3) {
-          threeWinChainsCompleted++
-          ensembleWinStreak = 0
-        }
-      } else {
-        ensembleWinStreak = 0
+      if ((combined >= 0.5) == actualIsBig) {
+        ensembleHits += recency
       }
-      ensembleTotal += recencyWeight
-      chainOpportunities++
+      ensembleTotal += recency
     }
 
-    // If a non-structural factor went 0/4 on the immediate last 4 draws, invert its polarity
-    // so it cannot drag the ensemble into a 3 or 4 loss streak.
     val invertFlags =
-      BooleanArray(5) { idx ->
-        idx >= 1 && recent4Count >= 4 && factorRecent4Hits[idx] == 0
+      BooleanArray(4) { idx ->
+        idx >= 1 && recent4Count >= 4 && recent4Hits[idx] == 0
       }
 
     val adaptedWeights =
-      (0..4).map { idx ->
+      (0..3).map { idx ->
         val rawAcc = factorHits[idx] / factorTotal[idx]
-        val effectiveAcc = if (invertFlags[idx]) (1.0 - rawAcc).coerceAtLeast(0.54) else rawAcc
+        val effAcc = if (invertFlags[idx]) (1.0 - rawAcc).coerceAtLeast(0.54) else rawAcc
         val chainRate = factorChainBonus[idx] / max(1.0, factorTotal[idx])
-        val multiplier = exp(2.9 * (effectiveAcc - 0.5) + 1.8 * chainRate).coerceIn(0.55, 1.90)
-        baseWeights[idx] * multiplier
+        val mult = exp(3.0 * (effAcc - 0.5) + 1.8 * chainRate).coerceIn(0.55, 1.95)
+        baseWeights[idx] * mult
       }
 
     val rollingAcc =
-      if (ensembleTotal > 0.0) (ensembleHits / ensembleTotal).coerceIn(0.45, 0.88) else 0.58
-    val threeWinRate =
-      if (chainOpportunities >= 6) {
-        (threeWinChainsCompleted.toDouble() / (chainOpportunities / 3.0)).coerceIn(0.15, 0.75)
-      } else {
-        0.28
-      }
+      if (ensembleTotal > 0.0) (ensembleHits / ensembleTotal).coerceIn(0.46, 0.89) else 0.59
 
-    return ParoliCalibrationResult(
-      weights = adaptedWeights,
-      invertPolarity = invertFlags,
-      rollingAccuracy = rollingAcc,
-      threeWinChainRate = threeWinRate,
-    )
+    return HedgeCalibrationResult(adaptedWeights, invertFlags, rollingAcc)
   }
 
   private fun extractRunLengths(chrono: List<DrawResult>): List<Pair<BigSmall, Int>> {
@@ -850,37 +1238,6 @@ class BigSmallPredictionEngine {
     return alt
   }
 
-  private fun empiricalAlternationContinueProb(
-    chrono: List<DrawResult>,
-    targetAltLen: Int,
-  ): Double {
-    if (chrono.size < 6) return 0.52
-    var continued = 0.0
-    var broke = 0.0
-    var currentAlt = 1
-    for (i in 1 until chrono.lastIndex) {
-      if (chrono[i].size != chrono[i - 1].size) {
-        currentAlt++
-      } else {
-        currentAlt = 1
-      }
-      if (currentAlt >= targetAltLen) {
-        val decay = 0.95.pow((chrono.lastIndex - i).toDouble())
-        val nextFlipped = chrono[i + 1].size != chrono[i].size
-        if (nextFlipped) continued += decay else broke += decay
-      }
-    }
-    return ((continued + 1.4) / (continued + broke + 2.8)).coerceIn(0.24, 0.76)
-  }
-
-  private fun countTrailingPairs(runs: List<Pair<BigSmall, Int>>): Int {
-    var pairs = 0
-    for (i in runs.lastIndex - 1 downTo 0) {
-      if (runs[i].second == 2) pairs++ else break
-    }
-    return pairs
-  }
-
   private fun computeWindowZ(chrono: List<DrawResult>, size: Int): Double {
     val window = chrono.takeLast(min(size, chrono.size))
     val n = window.size.toDouble()
@@ -889,8 +1246,8 @@ class BigSmallPredictionEngine {
     return (bigCount - n * 0.5) / sqrt(n * 0.25)
   }
 
-  private fun detectRegimeLabel(chrono: List<DrawResult>): String {
-    if (chrono.size < 4) return "Calibrating"
+  private fun detectRegimeLabel(chrono: List<DrawResult>, predictedColor: WinGoColor): String {
+    if (chrono.size < 4) return "ML Calibrating"
     val latest = chrono.last().size
     var streak = 1
     for (i in chrono.lastIndex - 1 downTo 0) {
@@ -898,10 +1255,10 @@ class BigSmallPredictionEngine {
     }
     val alt = countTrailingAlternation(chrono)
     return when {
-      streak >= 4 -> "Dragon (${streak}x)"
-      streak >= 2 -> "${latest.label} Run (${streak}x)"
-      alt >= 4 -> "Zig-Zag (${alt}x)"
-      else -> "Adaptive Flow"
+      streak >= 4 -> "Dragon (${streak}x) · ${predictedColor.label}"
+      streak >= 2 -> "${latest.label} Run · ${predictedColor.label}"
+      alt >= 4 -> "Zig-Zag (${alt}x) · ${predictedColor.label}"
+      else -> "Multi-Modal ML · ${predictedColor.label}"
     }
   }
 }

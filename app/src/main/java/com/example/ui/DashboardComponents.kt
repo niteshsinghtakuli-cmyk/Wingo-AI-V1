@@ -25,6 +25,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Layers
@@ -41,6 +43,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -72,6 +76,7 @@ import com.example.model.ParoliCycleStats
 import com.example.model.PredictionHistoryItem
 import com.example.model.PredictionOutcome
 import com.example.model.SyncPhase
+import com.example.model.WinGoColor
 import com.example.model.WinGoLiveState
 import com.example.ui.theme.BigAmber
 import com.example.ui.theme.LivePulseTeal
@@ -96,11 +101,13 @@ fun LivePredictionHeroCard(
   modifier: Modifier = Modifier,
 ) {
   val prediction = state.currentPrediction
+  val isSureshot = prediction?.isSureshot == true
   val accentColor =
-    when (prediction?.prediction) {
-      BigSmall.BIG -> BigAmber
-      BigSmall.SMALL -> SmallCyan
-      null -> LivePulseTeal
+    when {
+      prediction == null -> LivePulseTeal
+      !isSureshot -> WarningGold
+      prediction.prediction == BigSmall.BIG -> BigAmber
+      else -> SmallCyan
     }
   var showFactors by rememberSaveable { mutableStateOf(false) }
 
@@ -126,18 +133,39 @@ fun LivePredictionHeroCard(
         .padding(18.dp)
         .testTag("live_prediction_card"),
   ) {
-    // Top Row: Upcoming Period + 1-Minute Countdown Dial
+    // Top Row: Upcoming Period + Online ML Gen badge + 1-Minute Countdown Dial
     Row(
       modifier = Modifier.fillMaxWidth(),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.SpaceBetween,
     ) {
       Column(modifier = Modifier.weight(1f)) {
-        Text(
-          text = stringResource(R.string.label_upcoming_period),
-          style = MaterialTheme.typography.labelSmall,
-          color = TextMuted,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text(
+            text = stringResource(R.string.label_upcoming_period),
+            style = MaterialTheme.typography.labelSmall,
+            color = TextMuted,
+          )
+          if (prediction != null) {
+            Box(
+              modifier =
+                Modifier
+                  .clip(RoundedCornerShape(5.dp))
+                  .background(ObsidianSurfaceElevated)
+                  .border(0.75.dp, ObsidianOutline, RoundedCornerShape(5.dp))
+                  .padding(horizontal = 6.dp, vertical = 1.dp),
+            ) {
+              Text(
+                text = "ML Gen #${prediction.mlGeneration}",
+                style = MaterialTheme.typography.labelSmall.copy(
+                  fontFamily = MonoFontFamily,
+                  fontSize = 9.sp,
+                ),
+                color = SmallCyan,
+              )
+            }
+          }
+        }
         Spacer(modifier = Modifier.height(3.dp))
         Text(
           text = prediction?.upcomingPeriod ?: stringResource(R.string.label_syncing),
@@ -164,99 +192,233 @@ fun LivePredictionHeroCard(
 
     Spacer(modifier = Modifier.height(16.dp))
 
-    // Hero Prediction + Accuracy Readout
-    Row(
-      modifier =
-        Modifier
-          .fillMaxWidth()
-          .clip(RoundedCornerShape(16.dp))
-          .background(accentColor.copy(alpha = 0.11f))
-          .border(1.dp, accentColor.copy(alpha = 0.32f), RoundedCornerShape(16.dp))
-          .padding(horizontal = 16.dp, vertical = 14.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-      Column {
-        Text(
-          text = stringResource(R.string.label_next_prediction),
-          style = MaterialTheme.typography.labelSmall,
-          color = TextSecondary,
-        )
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-          text = prediction?.prediction?.label ?: "—",
-          style = MaterialTheme.typography.displayMedium.copy(
-            fontWeight = FontWeight.Bold,
-            fontSize = 38.sp,
-            lineHeight = 40.sp,
-          ),
-          color = accentColor,
-          modifier = Modifier.testTag("dashboard_prediction_text"),
-        )
-        if (prediction != null) {
-          Spacer(modifier = Modifier.height(6.dp))
-          val insight = prediction.patternInsight
-          val badgeColor =
-            if (insight?.isBreakSignal == true) WarningGold else accentColor
-          Box(
+    // Hero SURESHOT Prediction OR SKIP Banner
+    if (prediction == null || isSureshot) {
+      Column(
+        modifier =
+          Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(accentColor.copy(alpha = 0.11f))
+            .border(1.dp, accentColor.copy(alpha = 0.34f), RoundedCornerShape(16.dp))
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+              Text(
+                text = stringResource(R.string.label_next_prediction),
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary,
+              )
+              Box(
+                modifier =
+                  Modifier
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(WinEmerald.copy(alpha = 0.18f))
+                    .border(0.75.dp, WinEmerald.copy(alpha = 0.55f), RoundedCornerShape(5.dp))
+                    .padding(horizontal = 6.dp, vertical = 1.dp),
+              ) {
+                Text(
+                  text = "★ SURESHOT",
+                  style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 9.sp,
+                  ),
+                  color = WinEmerald,
+                )
+              }
+            }
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+              text = prediction?.prediction?.label ?: "—",
+              style = MaterialTheme.typography.displayMedium.copy(
+                fontWeight = FontWeight.Bold,
+                fontSize = 38.sp,
+                lineHeight = 40.sp,
+              ),
+              color = accentColor,
+              modifier = Modifier.testTag("dashboard_prediction_text"),
+            )
+            if (prediction != null) {
+              Spacer(modifier = Modifier.height(6.dp))
+              val insight = prediction.patternInsight
+              val badgeColor = if (insight?.isBreakSignal == true) WarningGold else accentColor
+              Box(
+                modifier =
+                  Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(ObsidianBg.copy(alpha = 0.65f))
+                    .border(0.75.dp, badgeColor.copy(alpha = 0.50f), RoundedCornerShape(6.dp))
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+              ) {
+                Text(
+                  text =
+                    if (insight != null) {
+                      "${insight.patternName} · ${insight.actionLabel}"
+                    } else {
+                      "${prediction.regimeTag} · ${prediction.sampleSize} rounds"
+                    },
+                  style = MaterialTheme.typography.labelSmall,
+                  color = badgeColor,
+                )
+              }
+            }
+          }
+
+          Column(horizontalAlignment = Alignment.End) {
+            Text(
+              text = stringResource(R.string.label_accuracy),
+              style = MaterialTheme.typography.labelSmall,
+              color = TextSecondary,
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+              text = prediction?.let { "${it.accuracyPercent}%" } ?: "--%",
+              style = MaterialTheme.typography.headlineMedium.copy(
+                fontFamily = MonoFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 30.sp,
+              ),
+              color = TextPrimary,
+              modifier = Modifier.testTag("dashboard_accuracy_text"),
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Box(
+              modifier =
+                Modifier
+                  .width(88.dp)
+                  .height(6.dp)
+                  .clip(CircleShape)
+                  .background(ObsidianBg.copy(alpha = 0.7f)),
+            ) {
+              val fraction = ((prediction?.accuracyPercent ?: 0).coerceIn(0, 100)) / 100f
+              Box(
+                modifier =
+                  Modifier
+                    .fillMaxWidth(fraction)
+                    .height(6.dp)
+                    .clip(CircleShape)
+                    .background(accentColor),
+              )
+            }
+          }
+        }
+
+        // 2-Number High-Profit Targets Section
+        if (prediction != null && prediction.predictedNumbers.isNotEmpty()) {
+          Spacer(modifier = Modifier.height(12.dp))
+          Row(
             modifier =
               Modifier
-                .clip(RoundedCornerShape(6.dp))
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
                 .background(ObsidianBg.copy(alpha = 0.65f))
-                .border(0.75.dp, badgeColor.copy(alpha = 0.50f), RoundedCornerShape(6.dp))
-                .padding(horizontal = 8.dp, vertical = 3.dp),
+                .border(0.75.dp, ObsidianOutline, RoundedCornerShape(12.dp))
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .testTag("two_numbers_panel"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
           ) {
-            Text(
-              text =
-                if (insight != null) {
-                  "${insight.patternName} · ${insight.actionLabel}"
-                } else {
-                  "${prediction.regimeTag} · ${prediction.sampleSize} rounds"
-                },
-              style = MaterialTheme.typography.labelSmall,
-              color = badgeColor,
-            )
+            Column {
+              Text(
+                text = stringResource(R.string.label_two_numbers),
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary,
+              )
+              Spacer(modifier = Modifier.height(2.dp))
+              val colorTint = if (prediction.predictedColor == WinGoColor.GREEN) WinEmerald else LoseCoral
+              Text(
+                text = "${prediction.predictedColor.label} × ${prediction.prediction.label} Fit (${prediction.numberAccuracyPercent}%)",
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                color = colorTint,
+              )
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              prediction.predictedNumbers.forEach { digit ->
+                Box(
+                  modifier =
+                    Modifier
+                      .clip(RoundedCornerShape(10.dp))
+                      .background(accentColor.copy(alpha = 0.20f))
+                      .border(1.dp, accentColor.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
+                      .padding(horizontal = 14.dp, vertical = 6.dp),
+                  contentAlignment = Alignment.Center,
+                ) {
+                  Text(
+                    text = "#$digit",
+                    style = MaterialTheme.typography.titleMedium.copy(
+                      fontFamily = MonoFontFamily,
+                      fontWeight = FontWeight.Bold,
+                      fontSize = 18.sp,
+                    ),
+                    color = accentColor,
+                  )
+                }
+              }
+            }
           }
         }
       }
-
-      Column(horizontalAlignment = Alignment.End) {
-        Text(
-          text = stringResource(R.string.label_accuracy),
-          style = MaterialTheme.typography.labelSmall,
-          color = TextSecondary,
-        )
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-          text = prediction?.let { "${it.accuracyPercent}%" } ?: "--%",
-          style = MaterialTheme.typography.headlineMedium.copy(
-            fontFamily = MonoFontFamily,
-            fontWeight = FontWeight.Bold,
-            fontSize = 30.sp,
-          ),
-          color = TextPrimary,
-          modifier = Modifier.testTag("dashboard_accuracy_text"),
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        // Calibrated probability bar
-        Box(
-          modifier =
-            Modifier
-              .width(88.dp)
-              .height(6.dp)
-              .clip(CircleShape)
-              .background(ObsidianBg.copy(alpha = 0.7f)),
+    } else {
+      // SKIP ROUND Banner
+      Column(
+        modifier =
+          Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(WarningGold.copy(alpha = 0.11f))
+            .border(1.dp, WarningGold.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-          val fraction = ((prediction?.accuracyPercent ?: 0).coerceIn(0, 100)) / 100f
+          Column {
+            Text(
+              text = stringResource(R.string.label_wait_sureshot),
+              style = MaterialTheme.typography.labelSmall,
+              color = WarningGold,
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+              text = stringResource(R.string.label_skip_round),
+              style = MaterialTheme.typography.headlineMedium.copy(
+                fontWeight = FontWeight.Bold,
+                fontSize = 28.sp,
+              ),
+              color = WarningGold,
+              modifier = Modifier.testTag("dashboard_prediction_text"),
+            )
+          }
           Box(
             modifier =
               Modifier
-                .fillMaxWidth(fraction)
-                .height(6.dp)
-                .clip(CircleShape)
-                .background(accentColor),
-          )
+                .clip(RoundedCornerShape(8.dp))
+                .background(ObsidianBg.copy(alpha = 0.7f))
+                .border(0.75.dp, ObsidianOutline, RoundedCornerShape(8.dp))
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+          ) {
+            Text(
+              text = "Edge ${prediction.accuracyPercent}%",
+              style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFontFamily),
+              color = TextSecondary,
+            )
+          }
         }
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+          text = prediction.skipReason ?: "Low multi-modal agreement — skipping to protect Sureshot win rate.",
+          style = MaterialTheme.typography.bodySmall,
+          color = TextSecondary,
+        )
       }
     }
 
@@ -325,7 +487,7 @@ fun LivePredictionHeroCard(
       }
     }
 
-    // Collapsible Probability Factors Breakdown
+    // Collapsible 6-Module Adaptive ML + Color/Number Breakdown
     if (prediction != null && prediction.factors.isNotEmpty()) {
       Spacer(modifier = Modifier.height(12.dp))
       Row(
@@ -536,7 +698,6 @@ fun ParoliCycleCard(
 
     Spacer(modifier = Modifier.height(10.dp))
 
-    // 3-Step Visual Chain Progress Bar (Win 1 -> Win 2 -> Win 3 = 1 Cycle Win)
     Row(
       modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -619,8 +780,8 @@ fun ParoliCycleCard(
         modifier = Modifier.weight(1f),
       )
       ParoliMetricTile(
-        label = stringResource(R.string.paroli_best_streak_label),
-        value = "${stats.bestWinStreak}W",
+        label = stringResource(R.string.paroli_number_hits_label),
+        value = "${stats.numberHitsCount} HITS",
         valueColor = BigAmber,
         modifier = Modifier.weight(1f),
       )
@@ -666,9 +827,11 @@ fun OverlayControlCard(
   hasOverlayPermission: Boolean,
   isOverlayActive: Boolean,
   hudOpacity: Float,
+  sureshotSoundEnabled: Boolean,
   onGrantOverlayPermission: () -> Unit,
   onToggleOverlay: () -> Unit,
   onOpacityChange: (Float) -> Unit,
+  onToggleSureshotSound: (Boolean) -> Unit,
   onOpenPreview: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -811,6 +974,54 @@ fun OverlayControlCard(
     HorizontalDivider(color = ObsidianOutline.copy(alpha = 0.55f), thickness = 0.75.dp)
     Spacer(modifier = Modifier.height(10.dp))
 
+    // Sureshot Sound Chime Toggle
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.weight(1f),
+      ) {
+        Icon(
+          imageVector =
+            if (sureshotSoundEnabled) Icons.AutoMirrored.Rounded.VolumeUp
+            else Icons.AutoMirrored.Rounded.VolumeOff,
+          contentDescription = null,
+          tint = if (sureshotSoundEnabled) WinEmerald else TextMuted,
+          modifier = Modifier.size(18.dp),
+        )
+        Column {
+          Text(
+            text = stringResource(R.string.sureshot_sound_label),
+            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+            color = TextPrimary,
+          )
+          Text(
+            text = stringResource(R.string.sureshot_sound_desc),
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+            color = TextMuted,
+          )
+        }
+      }
+      Switch(
+        checked = sureshotSoundEnabled,
+        onCheckedChange = onToggleSureshotSound,
+        colors =
+          SwitchDefaults.colors(
+            checkedThumbColor = ObsidianBg,
+            checkedTrackColor = WinEmerald,
+            uncheckedThumbColor = TextMuted,
+            uncheckedTrackColor = ObsidianSurfaceElevated,
+          ),
+        modifier = Modifier.testTag("sureshot_sound_switch"),
+      )
+    }
+
+    Spacer(modifier = Modifier.height(8.dp))
+
     // Semi-transparency tuning slider
     Row(
       modifier = Modifier.fillMaxWidth(),
@@ -900,10 +1111,11 @@ fun RecentDrawsStrip(
       ) {
         items(draws.take(20), key = { it.issueNumber }) { draw ->
           val accent = if (draw.size == BigSmall.BIG) BigAmber else SmallCyan
+          val dotColor = if (draw.primaryColor == WinGoColor.GREEN) WinEmerald else LoseCoral
           Column(
             modifier =
               Modifier
-                .width(58.dp)
+                .width(60.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .background(ObsidianSurface)
                 .border(1.dp, accent.copy(alpha = 0.38f), RoundedCornerShape(12.dp))
@@ -917,14 +1129,17 @@ fun RecentDrawsStrip(
               maxLines = 1,
             )
             Spacer(modifier = Modifier.height(4.dp))
-            Text(
-              text = draw.digit.toString(),
-              style = MaterialTheme.typography.titleMedium.copy(
-                fontFamily = MonoFontFamily,
-                fontWeight = FontWeight.Bold,
-              ),
-              color = TextPrimary,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+              Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(dotColor))
+              Text(
+                text = draw.digit.toString(),
+                style = MaterialTheme.typography.titleMedium.copy(
+                  fontFamily = MonoFontFamily,
+                  fontWeight = FontWeight.Bold,
+                ),
+                color = TextPrimary,
+              )
+            }
             Spacer(modifier = Modifier.height(4.dp))
             Box(
               modifier =
@@ -965,7 +1180,9 @@ fun PredictionHistoryCardRow(
     }
   val outcomeLabel =
     when {
+      isCompletedParoliCycleWin && item.isNumberHit -> "★ 3-WIN + #HIT"
       isCompletedParoliCycleWin -> "★ 3-WIN CYCLE"
+      item.isNumberHit -> "WIN + #HIT"
       item.outcome == PredictionOutcome.WIN -> stringResource(R.string.label_win)
       item.outcome == PredictionOutcome.LOSE -> stringResource(R.string.label_lose)
       else -> stringResource(R.string.label_pending)
@@ -979,7 +1196,12 @@ fun PredictionHistoryCardRow(
         .background(ObsidianSurface)
         .border(
           width = 1.dp,
-          color = if (isCompletedParoliCycleWin) BigAmber.copy(alpha = 0.65f) else ObsidianOutline.copy(alpha = 0.7f),
+          color =
+            when {
+              isCompletedParoliCycleWin -> BigAmber.copy(alpha = 0.65f)
+              item.isNumberHit -> WinEmerald.copy(alpha = 0.60f)
+              else -> ObsidianOutline.copy(alpha = 0.7f)
+            },
           shape = RoundedCornerShape(14.dp),
         )
         .padding(horizontal = 14.dp, vertical = 12.dp)
@@ -1018,6 +1240,16 @@ fun PredictionHistoryCardRow(
           style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
           color = predColor,
         )
+        if (item.predictedNumbers.isNotEmpty()) {
+          Text(
+            text = "[${item.formattedNumbers}]",
+            style = MaterialTheme.typography.labelSmall.copy(
+              fontFamily = MonoFontFamily,
+              fontWeight = FontWeight.SemiBold,
+            ),
+            color = if (item.isNumberHit) WinEmerald else TextSecondary,
+          )
+        }
         Text(
           text = "${item.accuracyPercent}%",
           style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
@@ -1025,9 +1257,9 @@ fun PredictionHistoryCardRow(
         )
         if (item.actualDigit != null && item.actualSize != null) {
           Text(
-            text = "Actual: ${item.actualSize.label} (${item.actualDigit})",
+            text = "Actual: ${item.actualSize.label} (#${item.actualDigit})",
             style = MaterialTheme.typography.labelSmall,
-            color = TextSecondary,
+            color = if (item.isNumberHit) WinEmerald else TextSecondary,
           )
         }
       }

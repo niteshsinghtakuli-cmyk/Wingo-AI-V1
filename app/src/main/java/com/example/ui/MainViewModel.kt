@@ -25,12 +25,23 @@ class MainViewModel(
       initialValue = HudPreferences.DEFAULT_OPACITY,
     )
 
+  val sureshotSoundEnabled: StateFlow<Boolean> =
+    hudPreferences.sureshotSoundEnabled.stateIn(
+      scope = viewModelScope,
+      started = SharingStarted.WhileSubscribed(5_000),
+      initialValue = true,
+    )
+
   fun refreshFeed() {
     repository.requestManualRefresh()
   }
 
   fun updateHudOpacity(opacity: Float) {
     viewModelScope.launch { hudPreferences.setHudOpacity(opacity) }
+  }
+
+  fun toggleSureshotSound(enabled: Boolean) {
+    viewModelScope.launch { hudPreferences.setSureshotSoundEnabled(enabled) }
   }
 
   fun clearHistory() {

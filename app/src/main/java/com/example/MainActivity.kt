@@ -51,6 +51,7 @@ class MainActivity : ComponentActivity() {
       WinGoPulseTheme {
         val liveState by viewModel.liveState.collectAsStateWithLifecycle()
         val hudOpacity by viewModel.hudOpacity.collectAsStateWithLifecycle()
+        val sureshotSoundEnabled by viewModel.sureshotSoundEnabled.collectAsStateWithLifecycle()
         var hasOverlayPermission by remember { mutableStateOf(Settings.canDrawOverlays(this)) }
 
         val notificationPermissionLauncher =
@@ -86,6 +87,7 @@ class MainActivity : ComponentActivity() {
         WinGoDashboardScreen(
           state = liveState,
           hudOpacity = hudOpacity,
+          sureshotSoundEnabled = sureshotSoundEnabled,
           hasOverlayPermission = hasOverlayPermission,
           onGrantOverlayPermission = { openOverlayPermissionSettings() },
           onToggleOverlay = {
@@ -104,6 +106,7 @@ class MainActivity : ComponentActivity() {
             }
           },
           onOpacityChange = viewModel::updateHudOpacity,
+          onToggleSureshotSound = viewModel::toggleSureshotSound,
           onRefreshFeed = viewModel::refreshFeed,
           onClearHistory = viewModel::clearHistory,
         )

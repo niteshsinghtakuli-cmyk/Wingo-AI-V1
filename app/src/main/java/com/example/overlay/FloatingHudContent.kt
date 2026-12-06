@@ -126,11 +126,13 @@ fun CollapsedHudBubble(
   onDragDelta: (dx: Float, dy: Float) -> Unit,
 ) {
   val prediction = state.currentPrediction
+  val isSureshot = prediction?.isSureshot == true
   val accentColor =
-    when (prediction?.prediction) {
-      BigSmall.BIG -> BigAmber
-      BigSmall.SMALL -> SmallCyan
-      null -> LivePulseTeal
+    when {
+      !isSureshot -> TextMuted
+      prediction?.prediction == BigSmall.BIG -> BigAmber
+      prediction?.prediction == BigSmall.SMALL -> SmallCyan
+      else -> LivePulseTeal
     }
   val progress = (state.secondsRemaining.coerceIn(0, 60) / 60f)
   val expandDescription = stringResource(R.string.cd_expand_hud)
@@ -138,7 +140,7 @@ fun CollapsedHudBubble(
   Box(
     modifier =
       Modifier
-        .size(60.dp)
+        .size(62.dp)
         .clip(CircleShape)
         .background(ObsidianBg.copy(alpha = (hudOpacity + 0.08f).coerceAtMost(0.92f)))
         .pointerInput(Unit) {
@@ -152,7 +154,7 @@ fun CollapsedHudBubble(
         .testTag("floating_hud_bubble"),
     contentAlignment = Alignment.Center,
   ) {
-    Canvas(modifier = Modifier.size(60.dp)) {
+    Canvas(modifier = Modifier.size(62.dp)) {
       val strokePx = 3.dp.toPx()
       val inset = strokePx / 2f + 1.dp.toPx()
       val arcSize = Size(size.width - inset * 2f, size.height - inset * 2f)
@@ -180,12 +182,21 @@ fun CollapsedHudBubble(
       horizontalAlignment = Alignment.CenterHorizontally,
       verticalArrangement = Arrangement.Center,
     ) {
+      val topLabel =
+        if (!isSureshot) {
+          "SKIP"
+        } else {
+          val nums = prediction?.predictedNumbers?.joinToString("") ?: ""
+          if (nums.isNotEmpty()) "${prediction?.prediction?.shortCode}·$nums"
+          else prediction?.prediction?.shortCode ?: "—"
+        }
       Text(
-        text = prediction?.prediction?.shortCode ?: "—",
-        style = MaterialTheme.typography.titleMedium.copy(
+        text = topLabel,
+        style = MaterialTheme.typography.labelLarge.copy(
+          fontFamily = MonoFontFamily,
           fontWeight = FontWeight.Bold,
-          fontSize = 18.sp,
-          lineHeight = 19.sp,
+          fontSize = if (isSureshot) 13.sp else 11.sp,
+          lineHeight = 14.sp,
         ),
         color = accentColor,
       )
@@ -204,9 +215,9 @@ fun CollapsedHudBubble(
 
 /**
  * Semi-transparent floating HUD panel displaying:
- * 1. Upcoming Period No. + Paroli Step (Step 1/3 1x, Step 2/3 2x, Step 3/3 4x)
- * 2. Current Round Big/Small Prediction & Accuracy Percentage
- * 3. History of previous predictions (WIN / LOSE + 3-Win Cycle completions)
+ * 1. Upcoming Period No. + Paroli Step
+ * 2. SURESHOT Size Prediction + 2 Number Predictions + Accuracy % (or SKIP ROUND banner)
+ * 3. History of Sureshot predictions only (Skips excluded) with WIN / LOSE / ★ 3/3 WIN / #HIT
  */
 @Composable
 fun ExpandedHudPanel(
@@ -218,11 +229,13 @@ fun ExpandedHudPanel(
   modifier: Modifier = Modifier,
 ) {
   val prediction = state.currentPrediction
+  val isSureshot = prediction?.isSureshot == true
   val accentColor =
-    when (prediction?.prediction) {
-      BigSmall.BIG -> BigAmber
-      BigSmall.SMALL -> SmallCyan
-      null -> LivePulseTeal
+    when {
+      !isSureshot -> WarningGold
+      prediction?.prediction == BigSmall.BIG -> BigAmber
+      prediction?.prediction == BigSmall.SMALL -> SmallCyan
+      else -> LivePulseTeal
     }
 
   val pulseTransition = rememberInfiniteTransition(label = "hud_live_pulse")
@@ -241,10 +254,10 @@ fun ExpandedHudPanel(
   Column(
     modifier =
       modifier
-        .width(268.dp)
+        .width(272.dp)
         .clip(shape)
         .background(panelBg)
-        .border(1.dp, accentColor.copy(alpha = 0.42f), shape)
+        .border(1.dp, accentColor.copy(alpha = 0.45f), shape)
         .padding(horizontal = 12.dp, vertical = 10.dp)
         .testTag("floating_hud_panel"),
   ) {
@@ -401,68 +414,181 @@ fun ExpandedHudPanel(
 
     Spacer(modifier = Modifier.height(8.dp))
 
-    // Current Round Prediction + Accuracy Percentage
-    Row(
-      modifier =
-        Modifier
-          .fillMaxWidth()
-          .clip(RoundedCornerShape(12.dp))
-          .background(accentColor.copy(alpha = 0.14f))
-          .border(1.dp, accentColor.copy(alpha = 0.48f), RoundedCornerShape(12.dp))
-          .padding(horizontal = 12.dp, vertical = 10.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-      Column(modifier = Modifier.weight(1f)) {
-        Text(
-          text = stringResource(R.string.label_next_prediction),
-          style = MaterialTheme.typography.labelSmall,
-          color = TextSecondary,
-        )
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-          text = prediction?.prediction?.label ?: "—",
-          style = MaterialTheme.typography.headlineMedium.copy(
-            fontWeight = FontWeight.Bold,
-            fontSize = 26.sp,
-            lineHeight = 28.sp,
-          ),
-          color = accentColor,
-          modifier = Modifier.testTag("hud_prediction_text"),
-        )
-        if (prediction?.patternInsight != null) {
-          Spacer(modifier = Modifier.height(2.dp))
-          Text(
-            text = "${prediction.patternInsight.patternName} · ${prediction.patternInsight.actionLabel}",
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-            color = if (prediction.patternInsight.isBreakSignal) WarningGold else TextSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
+    // Current Round SURESHOT (Size + 2 Numbers + Accuracy) OR SKIP Banner
+    if (prediction == null || isSureshot) {
+      Column(
+        modifier =
+          Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(accentColor.copy(alpha = 0.14f))
+            .border(1.dp, accentColor.copy(alpha = 0.48f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+              Text(
+                text = stringResource(R.string.label_next_prediction),
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary,
+              )
+              Box(
+                modifier =
+                  Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(WinEmerald.copy(alpha = 0.20f))
+                    .padding(horizontal = 4.dp, vertical = 1.dp),
+              ) {
+                Text(
+                  text = "SURESHOT",
+                  style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 8.sp,
+                  ),
+                  color = WinEmerald,
+                )
+              }
+            }
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+              text = prediction?.prediction?.label ?: "—",
+              style = MaterialTheme.typography.headlineMedium.copy(
+                fontWeight = FontWeight.Bold,
+                fontSize = 25.sp,
+                lineHeight = 27.sp,
+              ),
+              color = accentColor,
+              modifier = Modifier.testTag("hud_prediction_text"),
+            )
+          }
+
+          Column(horizontalAlignment = Alignment.End) {
+            Text(
+              text = stringResource(R.string.label_accuracy),
+              style = MaterialTheme.typography.labelSmall,
+              color = TextSecondary,
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+              text = prediction?.let { "${it.accuracyPercent}%" } ?: "--%",
+              style = MaterialTheme.typography.headlineSmall.copy(
+                fontFamily = MonoFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 21.sp,
+              ),
+              color = TextPrimary,
+              modifier = Modifier.testTag("hud_accuracy_text"),
+            )
+            Spacer(modifier = Modifier.height(3.dp))
+            AccuracyMiniBar(
+              percent = prediction?.accuracyPercent ?: 0,
+              accentColor = accentColor,
+            )
+          }
+        }
+
+        // 2-Number Predictions Row inside HUD
+        if (prediction != null && prediction.predictedNumbers.isNotEmpty()) {
+          Spacer(modifier = Modifier.height(8.dp))
+          Row(
+            modifier =
+              Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .background(ObsidianBg.copy(alpha = 0.55f))
+                .padding(horizontal = 8.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Text(
+              text = "2 NUMBERS",
+              style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+              color = TextMuted,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+              prediction.predictedNumbers.forEach { num ->
+                Box(
+                  modifier =
+                    Modifier
+                      .clip(RoundedCornerShape(6.dp))
+                      .background(accentColor.copy(alpha = 0.22f))
+                      .border(0.75.dp, accentColor.copy(alpha = 0.65f), RoundedCornerShape(6.dp))
+                      .padding(horizontal = 8.dp, vertical = 2.dp),
+                ) {
+                  Text(
+                    text = "#$num",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                      fontFamily = MonoFontFamily,
+                      fontWeight = FontWeight.Bold,
+                      fontSize = 11.sp,
+                    ),
+                    color = accentColor,
+                  )
+                }
+              }
+              Text(
+                text = "${prediction.numberAccuracyPercent}%",
+                style = MaterialTheme.typography.labelSmall.copy(
+                  fontFamily = MonoFontFamily,
+                  fontSize = 10.sp,
+                ),
+                color = TextSecondary,
+              )
+            }
+          }
         }
       }
-
-      Column(horizontalAlignment = Alignment.End) {
+    } else {
+      // SKIP ROUND Banner
+      Column(
+        modifier =
+          Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(WarningGold.copy(alpha = 0.12f))
+            .border(1.dp, WarningGold.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Text(
+            text = stringResource(R.string.label_skip_round),
+            style = MaterialTheme.typography.titleMedium.copy(
+              fontWeight = FontWeight.Bold,
+              fontSize = 20.sp,
+            ),
+            color = WarningGold,
+            modifier = Modifier.testTag("hud_prediction_text"),
+          )
+          Box(
+            modifier =
+              Modifier
+                .clip(RoundedCornerShape(5.dp))
+                .background(ObsidianBg.copy(alpha = 0.6f))
+                .padding(horizontal = 6.dp, vertical = 2.dp),
+          ) {
+            Text(
+              text = stringResource(R.string.label_wait_sureshot),
+              style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+              color = TextSecondary,
+            )
+          }
+        }
+        Spacer(modifier = Modifier.height(3.dp))
         Text(
-          text = stringResource(R.string.label_accuracy),
-          style = MaterialTheme.typography.labelSmall,
+          text = prediction.skipReason ?: "Low confidence — waiting for next Sureshot",
+          style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
           color = TextSecondary,
-        )
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-          text = prediction?.let { "${it.accuracyPercent}%" } ?: "--%",
-          style = MaterialTheme.typography.headlineSmall.copy(
-            fontFamily = MonoFontFamily,
-            fontWeight = FontWeight.Bold,
-            fontSize = 22.sp,
-          ),
-          color = TextPrimary,
-          modifier = Modifier.testTag("hud_accuracy_text"),
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        AccuracyMiniBar(
-          percent = prediction?.accuracyPercent ?: 0,
-          accentColor = accentColor,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
         )
       }
     }
@@ -471,7 +597,7 @@ fun ExpandedHudPanel(
     HorizontalDivider(color = ObsidianOutline.copy(alpha = 0.55f), thickness = 0.75.dp)
     Spacer(modifier = Modifier.height(7.dp))
 
-    // History section header with 3-Win Paroli Cycles Won count
+    // History section header (Sureshots only, Skips excluded)
     Row(
       modifier = Modifier.fillMaxWidth(),
       verticalAlignment = Alignment.CenterVertically,
@@ -483,7 +609,6 @@ fun ExpandedHudPanel(
           style = MaterialTheme.typography.labelSmall,
           color = TextMuted,
         )
-        // 3-dot mini Paroli chain indicator
         Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
           for (dot in 1..3) {
             val dotFilled = dot <= state.paroliStats.currentWinChain
@@ -500,7 +625,7 @@ fun ExpandedHudPanel(
 
       if (state.totalSettled > 0) {
         Text(
-          text = "3W Cycles: ${state.paroliStats.completedThreeWinCycles} (${state.totalWins}W)",
+          text = "3W: ${state.paroliStats.completedThreeWinCycles} · ${state.totalWins}W/${state.totalSettled - state.totalWins}L",
           style = MaterialTheme.typography.labelSmall.copy(
             fontFamily = MonoFontFamily,
             fontWeight = FontWeight.Bold,
@@ -513,7 +638,6 @@ fun ExpandedHudPanel(
 
     Spacer(modifier = Modifier.height(5.dp))
 
-    // Previous predictions (WIN / LOSE / ★ 3-WIN CYCLE) list
     val settledHistory =
       state.predictionHistory.filter { it.outcome != PredictionOutcome.PENDING }.take(15)
 
@@ -529,7 +653,7 @@ fun ExpandedHudPanel(
       ) {
         Text(
           text = stringResource(R.string.hud_no_history),
-          style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+          style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
           color = TextMuted,
         )
       }
@@ -589,7 +713,9 @@ private fun HudHistoryRow(
     }
   val outcomeLabel =
     when {
+      isCycleWin && item.isNumberHit -> "★3/3+NUM"
       isCycleWin -> "★ 3/3 WIN"
+      item.isNumberHit -> "WIN+NUM"
       item.outcome == PredictionOutcome.WIN -> stringResource(R.string.label_win)
       item.outcome == PredictionOutcome.LOSE -> stringResource(R.string.label_lose)
       else -> stringResource(R.string.label_pending)
@@ -602,8 +728,13 @@ private fun HudHistoryRow(
         .clip(RoundedCornerShape(8.dp))
         .background(rowBg)
         .border(
-          width = if (isCycleWin) 0.75.dp else 0.dp,
-          color = if (isCycleWin) BigAmber.copy(alpha = 0.55f) else Color.Transparent,
+          width = if (isCycleWin || item.isNumberHit) 0.75.dp else 0.dp,
+          color =
+            when {
+              isCycleWin -> BigAmber.copy(alpha = 0.55f)
+              item.isNumberHit -> WinEmerald.copy(alpha = 0.55f)
+              else -> Color.Transparent
+            },
           shape = RoundedCornerShape(8.dp),
         )
         .padding(horizontal = 8.dp, vertical = 5.dp),
@@ -619,7 +750,7 @@ private fun HudHistoryRow(
       color = TextSecondary,
     )
 
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
       Text(
         text = item.predicted.label,
         style = MaterialTheme.typography.labelSmall.copy(
@@ -628,9 +759,19 @@ private fun HudHistoryRow(
         ),
         color = predColor,
       )
+      if (item.predictedNumbers.isNotEmpty()) {
+        Text(
+          text = item.predictedNumbers.joinToString("/") { "#$it" },
+          style = MaterialTheme.typography.labelSmall.copy(
+            fontFamily = MonoFontFamily,
+            fontSize = 10.sp,
+          ),
+          color = if (item.isNumberHit) WinEmerald else TextSecondary,
+        )
+      }
       if (item.actualDigit != null) {
         Text(
-          text = "(${item.actualDigit})",
+          text = "→${item.actualDigit}",
           style = MaterialTheme.typography.labelSmall.copy(
             fontFamily = MonoFontFamily,
             fontSize = 10.sp,

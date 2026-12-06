@@ -1,26 +1,31 @@
 <resources>
     <string name="app_name">WinGo Pulse</string>
-    <string name="app_subtitle">1M Big/Small Signal HUD</string>
+    <string name="app_subtitle">Sureshot ML &amp; 2-Number HUD</string>
 
     <!-- Overlay Controls -->
     <string name="overlay_card_title">Floating Overlay HUD</string>
     <string name="overlay_permission_required">Permission Required</string>
     <string name="overlay_permission_granted">Ready Over Apps</string>
     <string name="overlay_active_status">Floating HUD Active</string>
-    <string name="overlay_permission_desc">Allow display over other apps so the semi-transparent signal icon floats above WinGo.</string>
+    <string name="overlay_permission_desc">Allow display over other apps so the semi-transparent Sureshot signal icon floats above WinGo.</string>
     <string name="btn_grant_overlay">Grant Display Permission</string>
     <string name="btn_start_hud">Launch Floating HUD</string>
     <string name="btn_stop_hud">Stop Floating HUD</string>
     <string name="hud_opacity_label">HUD Transparency</string>
+    <string name="sureshot_sound_label">Sureshot Sound Alert</string>
+    <string name="sureshot_sound_desc">Plays dual-tone chime only when a high-confidence Sureshot arrives</string>
     <string name="btn_preview_hud">Preview Panel</string>
 
     <!-- Live Prediction -->
     <string name="label_upcoming_period">UPCOMING PERIOD</string>
-    <string name="label_next_prediction">PREDICTION</string>
+    <string name="label_next_prediction">SURESHOT SIZE</string>
+    <string name="label_two_numbers">2-NUMBER TARGETS</string>
+    <string name="label_skip_round">SKIP ROUND</string>
+    <string name="label_wait_sureshot">WAIT FOR SURESHOT</string>
     <string name="label_accuracy">ACCURACY</string>
     <string name="label_syncing">SYNCING ROUND…</string>
     <string name="label_awaiting_result">SETTLING RESULT…</string>
-    <string name="label_synced_live">LIVE 1M SYNC</string>
+    <string name="label_synced_live">LIVE 1M ML SYNC</string>
     <string name="label_offline_retry">RECONNECTING</string>
     <string name="prediction_big">BIG</string>
     <string name="prediction_small">SMALL</string>
@@ -28,27 +33,27 @@
     <string name="btn_retry">Retry</string>
 
     <!-- Trends & History -->
-    <string name="section_signal_factors">6-Factor Paroli Wave Engine</string>
-    <string name="section_paroli_tracker">Paroli 3-Win Compound Cycle</string>
+    <string name="section_signal_factors">6-Module Adaptive ML + Color/Number Engine</string>
+    <string name="section_paroli_tracker">Paroli 3-Win Sureshot Cycle</string>
     <string name="paroli_cycles_won_label">3-WIN CYCLES</string>
     <string name="paroli_chain_progress_label">CURRENT CHAIN</string>
-    <string name="paroli_best_streak_label">BEST WIN STREAK</string>
-    <string name="paroli_subtitle">3 consecutive wins = 1 Cycle Win (1x → 2x → 4x compound)</string>
+    <string name="paroli_number_hits_label">2-NUM HITS</string>
+    <string name="paroli_subtitle">3 consecutive Sureshot wins = 1 Cycle Win (Skips excluded)</string>
     <string name="section_recent_draws">Recent 1M Draws</string>
-    <string name="section_prediction_history">Prediction History</string>
+    <string name="section_prediction_history">Sureshot History (Skips Excluded)</string>
     <string name="label_win">WIN</string>
     <string name="label_lose">LOSE</string>
     <string name="label_pending">LIVE</string>
     <string name="btn_clear_history">Clear</string>
-    <string name="empty_history_title">No settled rounds yet</string>
-    <string name="empty_history_subtitle">Each 1-minute prediction is verified automatically. Three consecutive wins complete 1 Paroli Cycle Win.</string>
-    <string name="disclaimer_statistical">Paroli 3-Win Wave Engine analyzes live WinGo 1M history for 3-round wave continuity. Draws are independent events; statistical models optimize edge but cannot guarantee streaks.</string>
+    <string name="empty_history_title">No Sureshot rounds recorded yet</string>
+    <string name="empty_history_subtitle">Only high-confidence Sureshot signals are saved here. Skipped low-edge rounds are automatically ignored.</string>
+    <string name="disclaimer_statistical">Adaptive Online ML combines Size, Color, and Digit transition logic. Skips filter out noisy rounds, though lottery draws remain independent probabilistic events.</string>
 
     <!-- Overlay HUD -->
     <string name="hud_title">WinGo 1M</string>
     <string name="hud_period_short">PERIOD</string>
-    <string name="hud_history_header">RECENT SIGNALS</string>
-    <string name="hud_no_history">Tracking starts after current round</string>
+    <string name="hud_history_header">SURESHOT HISTORY</string>
+    <string name="hud_no_history">Only Sureshot rounds are logged (Skips ignored)</string>
     <string name="cd_expand_hud">Expand WinGo prediction panel</string>
     <string name="cd_minimize_hud">Minimize prediction panel to floating icon</string>
     <string name="cd_close_hud">Close floating overlay</string>
@@ -59,8 +64,9 @@
 
     <!-- Foreground Notification -->
     <string name="notif_channel_name">WinGo Live HUD Sync</string>
-    <string name="notif_channel_desc">Keeps the floating WinGo 1M prediction HUD synced every minute.</string>
+    <string name="notif_channel_desc">Keeps the floating WinGo 1M Sureshot HUD synced every minute.</string>
     <string name="notif_title">WinGo Pulse HUD Active</string>
     <string name="notif_text_format">Period %1$s • %2$s (%3$d%%)</string>
+    <string name="notif_text_skip_format">Period %1$s • SKIP (Waiting for Sureshot)</string>
     <string name="notif_action_stop">Stop HUD</string>
 </resources>
