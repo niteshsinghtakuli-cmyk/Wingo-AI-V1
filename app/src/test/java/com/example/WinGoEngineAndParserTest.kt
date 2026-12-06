@@ -62,6 +62,7 @@ class WinGoEngineAndParserTest {
 
     assertEquals(first, second)
     assertEquals(BigSmall.BIG, first.prediction)
+    assertTrue("Clean alternating wave must qualify as Sureshot", first.isSureshot)
     assertTrue("Accuracy should be calibrated in [54, 94], got ${first.accuracyPercent}", first.accuracyPercent in 54..94)
     assertEquals(6, first.factors.size)
     assertNotNull(first.patternInsight)
@@ -70,19 +71,97 @@ class WinGoEngineAndParserTest {
     assertEquals(2, first.predictedNumbers.size)
     assertEquals(2, first.predictedNumbers.toSet().size)
     assertTrue(first.predictedNumbers.all { it in 5..9 })
-    assertTrue(first.numberAccuracyPercent in 38..84)
+    assertTrue(first.numberAccuracyPercent in 38..88)
   }
 
   @Test
-  fun engineSkipsWarmupRoundsWithTooFewDraws() {
+  fun engineSelectsDiverseTwoNumbersAcrossAllFiveDigitsInBigAndSmall() {
+    // Verify that BIG predictions do not hardcode only (7, 9) and SMALL predictions do not hardcode only (2, 4)
+    val bigSequences =
+      listOf(
+        // Sequence where 2->6 and 1->5 transitions + Red/Violet due cycles favor 5, 6, or 8
+        listOf(1, 5, 2, 6, 3, 8, 1, 5, 2, 6, 0, 5, 2, 6, 1, 5, 2),
+        // Sequence where 3->8 and 4->6 transitions dominate
+        listOf(4, 6, 3, 8, 4, 6, 3, 8, 2, 6, 3, 8, 4, 6, 3, 8, 3),
+        // Sequence where 0->7 and 2->9 transitions dominate
+        listOf(0, 7, 2, 9, 0, 7, 2, 9, 1, 7, 2, 9, 0, 7, 2, 9, 0),
+      )
+
+    val observedBigDigits = mutableSetOf<Int>()
+    val observedBigPairs = mutableSetOf<List<Int>>()
+    for ((seqIdx, digitsChrono) in bigSequences.withIndex()) {
+      val drawsNewestFirst =
+        digitsChrono.mapIndexed { idx, d ->
+          DrawResult("2026120510007${seqIdx}${100 + idx}", d)
+        }.reversed()
+      val res = engine.predict(drawsNewestFirst, "2026120510007${seqIdx}199")
+      assertEquals(BigSmall.BIG, res.prediction)
+      assertTrue(res.predictedNumbers.all { it in 5..9 })
+      observedBigDigits.addAll(res.predictedNumbers)
+      observedBigPairs.add(res.predictedNumbers)
+    }
+    assertTrue(
+      "BIG 2-number predictions must include digits beyond {7, 9} (e.g., 5, 6, 8), got $observedBigDigits",
+      observedBigDigits.any { it in listOf(5, 6, 8) },
+    )
+    assertTrue(
+      "BIG 2-number predictions must vary across different digit patterns, got $observedBigPairs",
+      observedBigPairs.size >= 2,
+    )
+
+    val smallSequences =
+      listOf(
+        // Sequence where 6->1 and 8->3 transitions favor 1 and 3
+        listOf(6, 1, 8, 3, 6, 1, 8, 3, 7, 1, 8, 3, 6, 1, 8, 3, 6),
+        // Sequence where 5->0 and 7->1 transitions favor 0 and 1
+        listOf(5, 0, 7, 1, 5, 0, 7, 1, 9, 0, 7, 1, 5, 0, 7, 1, 5),
+        // Sequence where 9->2 and 8->4 transitions favor 2 and 4
+        listOf(9, 2, 8, 4, 9, 2, 8, 4, 7, 2, 8, 4, 9, 2, 8, 4, 8),
+      )
+
+    val observedSmallDigits = mutableSetOf<Int>()
+    val observedSmallPairs = mutableSetOf<List<Int>>()
+    for ((seqIdx, digitsChrono) in smallSequences.withIndex()) {
+      val drawsNewestFirst =
+        digitsChrono.mapIndexed { idx, d ->
+          DrawResult("2026120510008${seqIdx}${100 + idx}", d)
+        }.reversed()
+      val res = engine.predict(drawsNewestFirst, "2026120510008${seqIdx}199")
+      assertEquals(BigSmall.SMALL, res.prediction)
+      assertTrue(res.predictedNumbers.all { it in 0..4 })
+      observedSmallDigits.addAll(res.predictedNumbers)
+      observedSmallPairs.add(res.predictedNumbers)
+    }
+    assertTrue(
+      "SMALL 2-number predictions must include digits beyond {2, 4} (e.g., 0, 1, 3), got $observedSmallDigits",
+      observedSmallDigits.any { it in listOf(0, 1, 3) },
+    )
+    assertTrue(
+      "SMALL 2-number predictions must vary across different digit patterns, got $observedSmallPairs",
+      observedSmallPairs.size >= 2,
+    )
+  }
+
+  @Test
+  fun engineSkipsWarmupAndChoppyConflictingRoundsForSureshotSafety() {
     val shortDraws =
       listOf(7, 2, 8, 1, 6).mapIndexed { idx, digit ->
         DrawResult(issueNumber = "20261205100050${100 + idx}", digit = digit)
       }.reversed()
 
-    val result = engine.predict(shortDraws, "20261205100050105")
-    assertFalse("Warmup rounds (< 12 draws) must not emit a Sureshot", result.isSureshot)
-    assertTrue(!result.skipReason.isNullOrBlank())
+    val warmupResult = engine.predict(shortDraws, "20261205100050105")
+    assertFalse("Warmup rounds (< 12 draws) must not emit a Sureshot", warmupResult.isSureshot)
+    assertTrue(!warmupResult.skipReason.isNullOrBlank())
+
+    // Irregular regime-breaking sequence where an alternating wave suddenly breaks into a 2-1-3 chop
+    val choppyDigits = listOf(7, 2, 8, 1, 6, 3, 7, 8, 2, 6, 7, 9, 1, 2, 8)
+    val choppyDraws =
+      choppyDigits.mapIndexed { idx, digit ->
+        DrawResult(issueNumber = "20261205100055${100 + idx}", digit = digit)
+      }.reversed()
+    val choppyResult = engine.predict(choppyDraws, "20261205100055115")
+    assertFalse("Choppy / post-shock rounds must be skipped by the Sureshot gate", choppyResult.isSureshot)
+    assertTrue(!choppyResult.skipReason.isNullOrBlank())
   }
 
   @Test
@@ -119,14 +198,6 @@ class WinGoEngineAndParserTest {
 
   @Test
   fun paroliCycleStatsCountsThreeConsecutiveWinsAndNumberHits() {
-    // Chronological order (oldest -> newest):
-    // 101: WIN (Step 1/3) + Number Hit (8 in [7, 8])
-    // 102: WIN (Step 2/3)
-    // 103: WIN (Step 3/3 -> ★ CYCLE WIN #1, resets chain to 0) + Number Hit (9 in [6, 9])
-    // 104: WIN (Step 1/3)
-    // 105: LOSE (Step 2/3 RESET, resets chain to 0)
-    // 106: WIN (Step 1/3)
-    // 107: WIN (Step 2/3 -> next active step should be Step 3/3 · 4x!)
     val historyNewestFirst =
       listOf(
         PredictionHistoryItem("107", BigSmall.BIG, listOf(5, 7), 76, 8, BigSmall.BIG, PredictionOutcome.WIN, 7L, 7L),
