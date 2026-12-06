@@ -291,6 +291,35 @@ class WinGoEngineAndParserTest {
     val paroliPred = engine.predict(draws, "20261205100040114", recentPredictionsNewestFirst = historyNewestFirst)
     assertEquals(3, paroliPred.paroliStep)
     assertTrue(paroliPred.factors.any { it.summary.contains("Step 3/3") })
-    assertTrue(paroliPred.factors.last().summary.contains("AdaGrad SGD"))
+    assertTrue(paroliPred.factors.last().summary.contains("Dual-Perceptron"))
+  }
+
+  @Test
+  fun engineAccuratelyPredictsPairCapSwitchInAsymmetricTwoToOneRhythm() {
+    // Sequence: S, B, B, S, B, B, S, B, B, S, B, B (8 BIG / 4 SMALL = 67% BIG overall, 4B/1S in last 5)
+    // Even though BIG is 67% of the window, every 2-run of BIG (BB) caps at length 2 and switches to SMALL!
+    val digitsAtBB = listOf(2, 7, 8, 1, 6, 9, 3, 7, 8, 2, 6, 9)
+    val drawsAtBBNewestFirst =
+      digitsAtBB.mapIndexed { idx, d ->
+        DrawResult("20261206100080${100 + idx}", d)
+      }.reversed()
+
+    val switchPred = engine.predict(drawsAtBBNewestFirst, "20261206100080112")
+    assertEquals(
+      "At the end of a BB pair in S-BB-S-BB-S-BB, engine must predict SMALL (pair-cap switch), not BIG",
+      BigSmall.SMALL,
+      switchPred.prediction,
+    )
+    assertTrue("Pair-cap switch in S-BB-S-BB-S-BB must fire as a Sureshot", switchPred.isSureshot)
+
+    // And after SMALL lands (S-BB-S-BB-S-BB-S), engine must immediately predict BIG bounce!
+    val digitsAfterS = digitsAtBB + listOf(1)
+    val drawsAfterSNewestFirst =
+      digitsAfterS.mapIndexed { idx, d ->
+        DrawResult("20261206100080${100 + idx}", d)
+      }.reversed()
+    val bouncePred = engine.predict(drawsAfterSNewestFirst, "20261206100080113")
+    assertEquals(BigSmall.BIG, bouncePred.prediction)
+    assertTrue(bouncePred.isSureshot)
   }
 }
