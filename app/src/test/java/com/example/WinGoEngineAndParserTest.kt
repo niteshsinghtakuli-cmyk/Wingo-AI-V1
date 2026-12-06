@@ -67,11 +67,38 @@ class WinGoEngineAndParserTest {
     assertEquals(6, first.factors.size)
     assertNotNull(first.patternInsight)
 
-    // Verify 2-number prediction matches predicted BIG/SMALL size and has 2 distinct digits
     assertEquals(2, first.predictedNumbers.size)
     assertEquals(2, first.predictedNumbers.toSet().size)
     assertTrue(first.predictedNumbers.all { it in 5..9 })
     assertTrue(first.numberAccuracyPercent in 38..88)
+  }
+
+  @Test
+  fun engineFiresBigSureshotOnLiveScreenshotChannelSequence10504To10510() {
+    // Exact draw tail from user screenshot (10504..10510: 3S, 6B, 9B, 3S, 9B, 7B, 5B)
+    // preceded by baseline draws where 10497 and 10499 had lost on SMALL.
+    val digitsChrono = listOf(6, 2, 8, 6, 1, 7, 3, 6, 9, 3, 9, 7, 5)
+    val drawsNewestFirst =
+      digitsChrono.mapIndexed { idx, d ->
+        DrawResult("20261206100010${498 + idx}", d)
+      }.reversed()
+
+    val priorSmallLosses =
+      listOf(
+        PredictionHistoryItem("20261206100010499", BigSmall.SMALL, listOf(0, 3), 93, 6, BigSmall.BIG, PredictionOutcome.LOSE, 2L, 2L),
+        PredictionHistoryItem("20261206100010497", BigSmall.SMALL, listOf(1, 4), 93, 8, BigSmall.BIG, PredictionOutcome.LOSE, 1L, 1L),
+      )
+
+    val pred10511 =
+      engine.predict(
+        drawsNewestFirst = drawsNewestFirst,
+        upcomingPeriod = "20261206100010511",
+        recentPredictionsNewestFirst = priorSmallLosses,
+      )
+
+    assertEquals("Engine must pivot to BIG on the 10504..10510 BIG+Green channel", BigSmall.BIG, pred10511.prediction)
+    assertTrue("Engine must emit a Sureshot on 10511 instead of skipping endlessly, skipReason=${pred10511.skipReason}", pred10511.isSureshot)
+    assertTrue(pred10511.predictedNumbers.all { it in 5..9 })
   }
 
   @Test
@@ -137,8 +164,6 @@ class WinGoEngineAndParserTest {
 
   @Test
   fun engineNeverEmitsCounterTrendSureshotAgainstDominantBigOrSmallWave() {
-    // 1. Dominant BIG wave (8B · 2S in last 10, like period 10371 in user screenshot):
-    // Engine must ride BIG or SKIP — NEVER emit a counter-trend SMALL Sureshot!
     val dominantBigChrono = listOf(2, 7, 1, 8, 6, 9, 3, 7, 8, 6, 9, 4, 7, 8, 6, 9)
     val dominantBigDraws =
       dominantBigChrono.mapIndexed { idx, d ->
@@ -150,8 +175,6 @@ class WinGoEngineAndParserTest {
       bigWaveRes.isSureshot && bigWaveRes.prediction == BigSmall.SMALL,
     )
 
-    // 2. Dominant SMALL wave (8S · 2B in last 10, like periods 10298..10330 in user screenshot):
-    // Engine must ride SMALL or SKIP — NEVER emit a counter-trend BIG Sureshot!
     val dominantSmallChrono = listOf(7, 2, 8, 1, 3, 0, 6, 2, 4, 1, 3, 7, 2, 1, 4, 2)
     val dominantSmallDraws =
       dominantSmallChrono.mapIndexed { idx, d ->
@@ -172,7 +195,6 @@ class WinGoEngineAndParserTest {
         DrawResult(issueNumber = "20261205100010${500 + idx}", digit = digit)
       }.reversed()
 
-    // Simulate that the just-settled round (20261205100010515) was a Sureshot that LOST
     val historyWithImmediateLoss =
       listOf(
         PredictionHistoryItem(

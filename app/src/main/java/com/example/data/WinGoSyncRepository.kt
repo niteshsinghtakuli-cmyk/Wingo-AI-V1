@@ -15,7 +15,6 @@ import com.example.model.SyncPhase
 import com.example.model.WinGoLiveState
 import com.example.util.SureshotSoundPlayer
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -41,16 +40,16 @@ class WinGoSyncRepository(
   private val fetchMutex = Mutex()
   private val activeConsumers = AtomicInteger(0)
 
-  private val _liveState = MutableStateFlow(WinGoLiveState())
+  private val _liveState = MutableStateFlow(WinGoLiveState(secondsRemaining = computeSecondsRemaining()))
   val liveState: StateFlow<WinGoLiveState> = _liveState.asStateFlow()
 
-  private var syncTickerJob: Job? = null
-  private var lastKnownIssueNumber: String? = null
-  private var lastAlertedSureshotPeriod: String? = null
-  private var lastSyncedMinuteSlot: Long = -1L
-  private var lastFetchAttemptMs: Long = 0L
-  private var consecutiveFailures: Int = 0
-  private var serverClockOffsetMs: Long = 0L
+  private var clockTickerJob: Job? = null
+  private var networkSyncJob: Job? = null
+  @Volatile private var lastKnownIssueNumber: String? = null
+  @Volatile private var lastAlertedSureshotPeriod: String? = null
+  @Volatile private var lastNewDrawMinuteSlot: Long = -1L
+  @Volatile private var lastFetchAttemptMs: Long = 0L
+  @Volatile private var consecutiveFailures: Int = 0
   @Volatile private var sureshotSoundEnabled: Boolean = true
 
   init {
@@ -100,7 +99,7 @@ class WinGoSyncRepository(
   fun acquireLiveSync() {
     val count = activeConsumers.incrementAndGet()
     if (count == 1) {
-      startSyncLoop()
+      startSyncLoops()
     } else if (_liveState.value.currentPrediction == null) {
       scope.launch { refreshNow(force = false) }
     }
@@ -110,8 +109,10 @@ class WinGoSyncRepository(
     val remaining = activeConsumers.decrementAndGet().coerceAtLeast(0)
     if (remaining == 0) {
       activeConsumers.set(0)
-      syncTickerJob?.cancel()
-      syncTickerJob = null
+      clockTickerJob?.cancel()
+      clockTickerJob = null
+      networkSyncJob?.cancel()
+      networkSyncJob = null
     }
   }
 
@@ -123,49 +124,80 @@ class WinGoSyncRepository(
     scope.launch { dao.clearPredictionHistory() }
   }
 
-  private fun startSyncLoop() {
-    syncTickerJob?.cancel()
-    syncTickerJob =
-      scope.launch {
-        refreshNow(force = true)
+  private fun computeSecondsRemaining(nowMs: Long = System.currentTimeMillis()): Int {
+    val secondInMinute = ((nowMs / 1000L) % 60L).toInt()
+    return (60 - secondInMinute).coerceIn(1, 60)
+  }
 
+  /**
+   * Runs two decoupled coroutines:
+   * 1) `clockTickerJob`: High-precision 200ms countdown ticker synced strictly to the 60-second
+   *    clock minute (`:00`..`:59`) so the timer NEVER freezes during HTTP calls and NEVER gets
+   *    skewed by cached CDN `serviceTime` timestamps.
+   * 2) `networkSyncJob`: Rapidly polls the WinGo 1M history API as soon as a new minute begins
+   *    until the new settled draw (`isNewIssue`) arrives, then locks in the next prediction.
+   */
+  private fun startSyncLoops() {
+    clockTickerJob?.cancel()
+    clockTickerJob =
+      scope.launch(Dispatchers.Default) {
         while (isActive) {
           val nowMs = System.currentTimeMillis()
-          val syncedNowMs = nowMs + serverClockOffsetMs
-          val currentMinuteSlot = syncedNowMs / 60_000L
-          val secondInMinute = ((syncedNowMs / 1000L) % 60L).toInt()
-          val remaining = (60 - secondInMinute).coerceIn(1, 60)
+          val remaining = computeSecondsRemaining(nowMs)
+          val currentMinuteSlot = nowMs / 60_000L
+          val secondInMinute = ((nowMs / 1000L) % 60L).toInt()
 
           _liveState.update { state ->
-            if (state.secondsRemaining != remaining) {
-              state.copy(secondsRemaining = remaining)
+            val phase =
+              if (currentMinuteSlot > lastNewDrawMinuteSlot && secondInMinute in 0..6 && state.syncPhase == SyncPhase.LIVE) {
+                SyncPhase.SETTLING
+              } else {
+                state.syncPhase
+              }
+            if (state.secondsRemaining != remaining || state.syncPhase != phase) {
+              state.copy(secondsRemaining = remaining, syncPhase = phase)
             } else {
               state
             }
           }
+          delay(200L)
+        }
+      }
 
-          val awaitingNewMinuteDraw = currentMinuteSlot > lastSyncedMinuteSlot
+    networkSyncJob?.cancel()
+    networkSyncJob =
+      scope.launch(Dispatchers.IO) {
+        refreshNow(force = true)
+
+        while (isActive) {
+          val nowMs = System.currentTimeMillis()
+          val currentMinuteSlot = nowMs / 60_000L
+          val secondInMinute = ((nowMs / 1000L) % 60L).toInt()
           val elapsedSinceFetch = nowMs - lastFetchAttemptMs
+          val awaitingNewDrawForMinute = currentMinuteSlot > lastNewDrawMinuteSlot
 
           when {
-            awaitingNewMinuteDraw && secondInMinute >= 1 && elapsedSinceFetch >= 2_200L -> {
-              _liveState.update {
-                if (it.syncPhase == SyncPhase.LIVE) it.copy(syncPhase = SyncPhase.SETTLING) else it
-              }
+            // Poll rapidly (every 1.4s) at the start of a new minute until the new issueNumber arrives
+            awaitingNewDrawForMinute && secondInMinute >= 1 && elapsedSinceFetch >= 1_400L -> {
               refreshNow(force = false)
             }
+            // Mid-minute safety verification if the CDN was slow to publish at :01..:10
+            elapsedSinceFetch >= 15_000L -> {
+              refreshNow(force = false)
+            }
+            // Retry with exponential backoff on network errors
             consecutiveFailures > 0 -> {
-              val backoffMs = (3_000L * (1 shl consecutiveFailures.coerceAtMost(2))).coerceAtMost(12_000L)
+              val backoffMs = (2_500L * (1 shl consecutiveFailures.coerceAtMost(2))).coerceAtMost(10_000L)
               if (elapsedSinceFetch >= backoffMs) {
                 refreshNow(force = false)
               }
             }
-            _liveState.value.currentPrediction == null && elapsedSinceFetch >= 4_000L -> {
+            _liveState.value.currentPrediction == null && elapsedSinceFetch >= 3_000L -> {
               refreshNow(force = false)
             }
           }
 
-          delay(500L)
+          delay(350L)
         }
       }
   }
@@ -173,7 +205,7 @@ class WinGoSyncRepository(
   suspend fun refreshNow(force: Boolean = false) {
     fetchMutex.withLock {
       val nowMs = System.currentTimeMillis()
-      if (!force && nowMs - lastFetchAttemptMs < 1_500L) return
+      if (!force && nowMs - lastFetchAttemptMs < 1_100L) return
       lastFetchAttemptMs = nowMs
 
       try {
@@ -190,13 +222,6 @@ class WinGoSyncRepository(
         if (parsed.draws.isEmpty()) {
           handleFetchError("Empty history response")
           return
-        }
-
-        parsed.serverTimeMs?.let { srvMs ->
-          val measuredOffset = srvMs - System.currentTimeMillis()
-          if (abs(measuredOffset) <= 300_000L) {
-            serverClockOffsetMs = measuredOffset
-          }
         }
 
         val fetchedAtMs = System.currentTimeMillis()
@@ -220,7 +245,8 @@ class WinGoSyncRepository(
             }
 
         val latestDraw = fullWindow.firstOrNull() ?: parsed.draws.first()
-        val isNewIssue = lastKnownIssueNumber != latestDraw.issueNumber
+        val previousKnownIssue = lastKnownIssueNumber
+        val isNewIssue = previousKnownIssue != latestDraw.issueNumber
 
         // Settle any pending Sureshot predictions whose period now appears in the draw history
         settlePendingPredictions(fullWindow, fetchedAtMs)
@@ -285,12 +311,16 @@ class WinGoSyncRepository(
             computedPrediction
           }
 
-        val syncedNowMs = System.currentTimeMillis() + serverClockOffsetMs
-        val minuteSlot = syncedNowMs / 60_000L
-        val secondInMinute = ((syncedNowMs / 1000L) % 60L).toInt()
+        val currentMinuteSlot = System.currentTimeMillis() / 60_000L
+        val currentSecondInMinute = ((System.currentTimeMillis() / 1000L) % 60L).toInt()
 
-        if (isNewIssue || lastSyncedMinuteSlot == -1L || secondInMinute >= 15) {
-          lastSyncedMinuteSlot = minuteSlot
+        // Mark this minute slot as synced once a new issue arrives (or on initial load after :06s)
+        if (
+          (previousKnownIssue != null && isNewIssue) ||
+            (previousKnownIssue == null && currentSecondInMinute >= 6) ||
+            currentSecondInMinute >= 14
+        ) {
+          lastNewDrawMinuteSlot = currentMinuteSlot
         }
         lastKnownIssueNumber = latestDraw.issueNumber
         consecutiveFailures = 0
@@ -306,10 +336,10 @@ class WinGoSyncRepository(
             recentDraws = fullWindow.take(30),
             predictionHistory = refreshedHistory,
             paroliStats = finalParoliStats,
-            secondsRemaining = (60 - secondInMinute).coerceIn(1, 60),
+            secondsRemaining = computeSecondsRemaining(),
             syncPhase = SyncPhase.LIVE,
             lastUpdatedMs = fetchedAtMs,
-            serverClockOffsetMs = serverClockOffsetMs,
+            serverClockOffsetMs = 0L,
             errorMessage = null,
           )
         }
@@ -365,6 +395,7 @@ class WinGoSyncRepository(
 
     _liveState.update { state ->
       state.copy(
+        secondsRemaining = computeSecondsRemaining(),
         syncPhase = SyncPhase.RECONNECTING,
         errorMessage = message,
       )
