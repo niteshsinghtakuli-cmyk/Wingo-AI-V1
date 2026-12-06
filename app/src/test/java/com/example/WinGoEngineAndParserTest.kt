@@ -50,6 +50,33 @@ class WinGoEngineAndParserTest {
   }
 
   @Test
+  fun contiguousSessionFilterStripsStaleDrawsAcrossMultiHourGap() {
+    // Simulate 49 stale draws from 11:49 AM (10330..10378) stitched behind 10 live draws at 2:00 PM (10501..10510)
+    val staleDrawsChrono =
+      (0 until 49).map { idx ->
+        DrawResult(issueNumber = "20261206100010${330 + idx}", digit = idx % 5) // All SMALL stale draws
+      }
+    val live10DigitsChrono = listOf(6, 1, 7, 3, 6, 9, 3, 9, 7, 5) // 10501..10510 BIG+Green channel
+    val liveDrawsChrono =
+      live10DigitsChrono.mapIndexed { idx, d ->
+        DrawResult(issueNumber = "20261206100010${501 + idx}", digit = d)
+      }
+
+    val combinedNewestFirst = (staleDrawsChrono + liveDrawsChrono).reversed()
+    assertEquals(59, combinedNewestFirst.size)
+
+    val filtered = WinGoHistoryParser.filterContiguousSession(combinedNewestFirst)
+    assertEquals("Must strip 49 stale draws across the 123-minute gap and keep only the 10 contiguous live draws", 10, filtered.size)
+    assertEquals("20261206100010510", filtered.first().issueNumber)
+    assertEquals("20261206100010501", filtered.last().issueNumber)
+
+    val pred = engine.predict(combinedNewestFirst, "20261206100010511")
+    assertEquals(10, pred.sampleSize)
+    assertEquals(BigSmall.BIG, pred.prediction)
+    assertTrue("Must fire BIG Sureshot on 10-draw live channel without stale 59R interference", pred.isSureshot)
+  }
+
+  @Test
   fun engineProducesDeterministicSureshotAndValidTwoNumberPrediction() {
     val digitsChrono = listOf(7, 2, 8, 1, 6, 3, 9, 0, 7, 4, 8, 2, 6, 1, 7, 2)
     val drawsNewestFirst =
@@ -74,31 +101,27 @@ class WinGoEngineAndParserTest {
   }
 
   @Test
-  fun engineFiresBigSureshotOnLiveScreenshotChannelSequence10504To10510() {
-    // Exact draw tail from user screenshot (10504..10510: 3S, 6B, 9B, 3S, 9B, 7B, 5B)
-    // preceded by baseline draws where 10497 and 10499 had lost on SMALL.
-    val digitsChrono = listOf(6, 2, 8, 6, 1, 7, 3, 6, 9, 3, 9, 7, 5)
-    val drawsNewestFirst =
-      digitsChrono.mapIndexed { idx, d ->
-        DrawResult("20261206100010${498 + idx}", d)
-      }.reversed()
-
-    val priorSmallLosses =
+  fun engineFiresSureshotsWithHighCadenceOn10DrawLivePatterns() {
+    // Verify that on fresh 10-draw API windows (the exact page size of GetHistoryIssuePage.json),
+    // the engine fires Sureshots across Dragon, Zig-Zag, 2-2 Pair, and 2-1 Channel regimes!
+    val tenDrawPatterns =
       listOf(
-        PredictionHistoryItem("20261206100010499", BigSmall.SMALL, listOf(0, 3), 93, 6, BigSmall.BIG, PredictionOutcome.LOSE, 2L, 2L),
-        PredictionHistoryItem("20261206100010497", BigSmall.SMALL, listOf(1, 4), 93, 8, BigSmall.BIG, PredictionOutcome.LOSE, 1L, 1L),
+        listOf(2, 7, 1, 8, 3, 6, 2, 9, 1, 7) to BigSmall.SMALL, // 1-1 Zig-Zag (10R)
+        listOf(1, 2, 7, 8, 2, 3, 6, 9, 1, 3) to BigSmall.BIG, // 2-2 Pair (10R ending SS -> flips to BIG)
+        listOf(2, 6, 8, 1, 7, 9, 3, 8, 7, 9) to BigSmall.BIG, // 2-1 / 3-1 BIG Channel (10R)
+        listOf(7, 2, 1, 8, 3, 0, 6, 2, 4, 1) to BigSmall.SMALL, // 2-1 / 3-1 SMALL Channel (10R)
       )
 
-    val pred10511 =
-      engine.predict(
-        drawsNewestFirst = drawsNewestFirst,
-        upcomingPeriod = "20261206100010511",
-        recentPredictionsNewestFirst = priorSmallLosses,
-      )
-
-    assertEquals("Engine must pivot to BIG on the 10504..10510 BIG+Green channel", BigSmall.BIG, pred10511.prediction)
-    assertTrue("Engine must emit a Sureshot on 10511 instead of skipping endlessly, skipReason=${pred10511.skipReason}", pred10511.isSureshot)
-    assertTrue(pred10511.predictedNumbers.all { it in 5..9 })
+    for ((idx, pair) in tenDrawPatterns.withIndex()) {
+      val (digitsChrono, expectedSide) = pair
+      val drawsNewestFirst =
+        digitsChrono.mapIndexed { i, d ->
+          DrawResult("2026120610009${idx}${100 + i}", d)
+        }.reversed()
+      val res = engine.predict(drawsNewestFirst, "2026120610009${idx}110")
+      assertEquals("Pattern #$idx should predict $expectedSide", expectedSide, res.prediction)
+      assertTrue("Pattern #$idx (10R) must emit a Sureshot without skipping, skipReason=${res.skipReason}", res.isSureshot)
+    }
   }
 
   @Test

@@ -78,12 +78,13 @@ class WinGoSyncRepository(
     }
     scope.launch {
       dao.observeRecentDraws(limit = 30).collect { entities ->
-        val draws =
+        val sorted =
           entities
             .map { it.toDomain() }
             .sortedWith { a, b ->
               WinGoHistoryParser.compareIssueNumbersDesc(a.issueNumber, b.issueNumber)
             }
+        val draws = WinGoHistoryParser.filterContiguousSession(sorted)
         if (draws.isNotEmpty() && lastKnownIssueNumber == null) {
           lastKnownIssueNumber = draws.first().issueNumber
         }
@@ -237,19 +238,20 @@ class WinGoSyncRepository(
         )
         dao.pruneOldDraws()
 
-        val fullWindow =
+        val allCachedDraws =
           dao.getRecentDraws(limit = 200)
             .map { it.toDomain() }
             .sortedWith { a, b ->
               WinGoHistoryParser.compareIssueNumbersDesc(a.issueNumber, b.issueNumber)
             }
+        val fullWindow = WinGoHistoryParser.filterContiguousSession(allCachedDraws)
 
         val latestDraw = fullWindow.firstOrNull() ?: parsed.draws.first()
         val previousKnownIssue = lastKnownIssueNumber
         val isNewIssue = previousKnownIssue != latestDraw.issueNumber
 
         // Settle any pending Sureshot predictions whose period now appears in the draw history
-        settlePendingPredictions(fullWindow, fetchedAtMs)
+        settlePendingPredictions(allCachedDraws, fetchedAtMs)
 
         // When a new draw closes, perform an online SGD update on the ML model and persist weights
         if (isNewIssue && fullWindow.size >= 8) {
@@ -370,12 +372,13 @@ class WinGoSyncRepository(
   private suspend fun handleFetchError(message: String) {
     consecutiveFailures++
     if (_liveState.value.currentPrediction == null) {
-      val cached =
+      val allCached =
         dao.getRecentDraws(limit = 200)
           .map { it.toDomain() }
           .sortedWith { a, b ->
             WinGoHistoryParser.compareIssueNumbersDesc(a.issueNumber, b.issueNumber)
           }
+      val cached = WinGoHistoryParser.filterContiguousSession(allCached)
       if (cached.isNotEmpty()) {
         val upcoming = WinGoHistoryParser.nextIssueNumber(cached.first().issueNumber)
         val fallbackPred =

@@ -81,6 +81,37 @@ object WinGoHistoryParser {
     }
   }
 
+  /**
+   * Filters a newest-first sorted list of draws so that only the current contiguous live session
+   * is kept. If there is a gap larger than [maxAllowedGap] issues (e.g. from when the app was closed
+   * for 15 minutes or 2 hours), all stale draws prior to the gap are dropped.
+   */
+  fun filterContiguousSession(
+    drawsNewestFirst: List<DrawResult>,
+    maxAllowedGap: Long = 2L,
+  ): List<DrawResult> {
+    if (drawsNewestFirst.size <= 1) return drawsNewestFirst
+    val contiguous = ArrayList<DrawResult>(drawsNewestFirst.size)
+    contiguous.add(drawsNewestFirst[0])
+    var prevNum = drawsNewestFirst[0].issueNumber.trim().toBigIntegerOrNull() ?: return drawsNewestFirst
+
+    for (i in 1 until drawsNewestFirst.size) {
+      val candidate = drawsNewestFirst[i]
+      val currNum = candidate.issueNumber.trim().toBigIntegerOrNull() ?: break
+      val diff = prevNum.subtract(currNum).toLong()
+      if (diff in 1L..maxAllowedGap) {
+        contiguous.add(candidate)
+        prevNum = currNum
+      } else if (diff <= 0L) {
+        continue
+      } else {
+        // Session gap detected (> maxAllowedGap minutes missed) — stop before stale session data!
+        break
+      }
+    }
+    return contiguous
+  }
+
   private fun extractDrawList(root: Map<*, *>): List<*>? {
     val dataObj = root["data"] as? Map<*, *>
     if (dataObj != null) {
